@@ -62,7 +62,7 @@ dependencies {
     implementation 'io.quarkus:quarkus-mongodb-client'
     implementation 'io.quarkus:quarkus-mongodb-panache'
     implementation 'org.mongodb:mongodb-driver-sync:5.14.0'
-    implementation 'org.mongodb:mongodb-driver-core:5.14.0'
+    implementation 'org.mongodb:mongodb-driver-core:5.15.0'
     implementation 'org.mongodb:bson:5.14.0'
 
     implementation 'io.jsonwebtoken:jjwt-api:0.13.0'
