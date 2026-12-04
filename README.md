@@ -27,6 +27,30 @@ The full frontend contract (schemas, turn rules, error codes, examples) is in
 [`docs/burn-draft-api.md`](docs/burn-draft-api.md); a live OpenAPI document is
 served at `/q/openapi` (Swagger UI at `/q/swagger-ui`).
 
+Aggregate stats are available at `GET /stats/drafts/{pyramid|classic|burn}`:
+
+```json
+{
+  "gameType": "burn",
+  "totalGames": 100,
+  "gamesCompleted": 40
+}
+```
+
+`GET /stats/accounts` returns the total number of registered accounts as a bare
+integer. Admin-authenticated equivalents live at `/admin/stats/drafts/{draftType}`
+and `/admin/stats/accounts`.
+
+Lobby state is pushed over a WebSocket instead of polled. REST remains the
+command surface (create/join/leave/kick/start), while
+`POST /lobby/{lobbyCode}/ws-ticket` issues a single-use ticket for
+`/ws/lobby/{lobbyCode}`. The event protocol and frontend integration guide are
+in [`docs/lobby-realtime-api.md`](docs/lobby-realtime-api.md). The realtime hub
+and ticket store are in-process and assume the current single-backend
+deployment; scaling out requires a shared bus and ticket store. Lobby cleanup
+timings are configurable (`lobby.cleanup.*`), including an hourly hard-expiry
+sweep that removes any lobby older than one hour by default.
+
 A turn is submitted as `POST /burn-game/{gameID}/draft` with
 `{ "draftCardIds": [...], "burnCardIds": [...] }` and the `X-Player-Token`
 header. When a pack holds fewer cards than the draft+burn quota, the turn drafts
@@ -83,6 +107,9 @@ The automated suites verify, against a real MongoDB:
 - the Scryfall card cache against real MongoDB: document shape, searchable
   `id`/`name` fields, full DTO round-trip, and cache-served reads with an
   unreachable API URL (proving no fallback call happens);
+- lobby realtime behaviour: ticket issuance/single use, WebSocket handshake
+  rejection, snapshots, pushed updates, presence, kicked-player removal, and
+  lobby closure;
 - local JWT issue/verify (HS256) and token revocation via the login flows.
 
 Only these need manual verification after deployment: a real Google OAuth

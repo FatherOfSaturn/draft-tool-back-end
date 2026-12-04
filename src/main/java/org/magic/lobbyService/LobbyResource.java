@@ -7,7 +7,10 @@ import org.magic.lobbyService.api.KickPlayerRequest;
 import org.magic.lobbyService.api.LeaveLobbyRequest;
 import org.magic.lobbyService.api.Lobby;
 import org.magic.lobbyService.api.StartGameRequest;
+import org.magic.lobbyService.api.WsTicketRequest;
+import org.magic.lobbyService.api.WsTicketResponse;
 import org.magic.lobbyService.app.LobbyService;
+import org.magic.lobbyService.ws.LobbyWsTicketService;
 
 import io.smallrye.mutiny.Uni;
 import jakarta.ws.rs.Consumes;
@@ -36,9 +39,11 @@ import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 public class LobbyResource {
 
     private final LobbyService lobbyService;
+    private final LobbyWsTicketService wsTicketService;
 
-    public LobbyResource(final LobbyService lobbyService) {
+    public LobbyResource(final LobbyService lobbyService, final LobbyWsTicketService wsTicketService) {
         this.lobbyService = lobbyService;
+        this.wsTicketService = wsTicketService;
     }
 
     /**
@@ -126,6 +131,36 @@ public class LobbyResource {
     public Uni<Lobby> leaveLobby(@PathParam("lobbyCode") @Size(max = 8) final String lobbyCode,
                                   @Valid final LeaveLobbyRequest request) {
         return lobbyService.leaveLobby(lobbyCode, request)
+                .onFailure(IllegalStateException.class)
+                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.NOT_FOUND));
+    }
+
+    /**
+     * Issues a short-lived, single-use ticket for opening the lobby WebSocket.
+     * The requesting player proves identity with their lobby token.
+     *
+     * @param lobbyCode the lobby to connect to
+     * @param request   the caller's own lobby token
+     * @return the ticket, its expiry, and the relative WebSocket path
+     */
+    @POST
+    @Path("/{lobbyCode}/ws-ticket")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Operation(summary = "Issue a lobby WebSocket ticket",
+            description = "Issues a single-use, 30-second ticket for the lobby event WebSocket. The player " +
+                    "must present their lobby token. Returns 400 for a missing token, 403 when the token " +
+                    "does not belong to a player in the lobby, and 404 for a missing lobby.")
+    public Uni<WsTicketResponse> createWsTicket(@PathParam("lobbyCode") @Size(max = 8) final String lobbyCode,
+                                                 @Valid final WsTicketRequest request) {
+        return wsTicketService.issue(lobbyCode, request.playerToken())
+                .map(issued -> new WsTicketResponse(
+                        issued.ticket(),
+                        issued.expiresAt(),
+                        "/ws/lobby/" + lobbyCode + "?ticket=" + issued.ticket()))
+                .onFailure(IllegalArgumentException.class)
+                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.BAD_REQUEST))
+                .onFailure(SecurityException.class)
+                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.FORBIDDEN))
                 .onFailure(IllegalStateException.class)
                 .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.NOT_FOUND));
     }

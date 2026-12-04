@@ -14,12 +14,14 @@ import org.magic.accountService.api.Deck;
 import org.magic.accountService.app.AccountDbHandler;
 import org.magic.accountService.app.DeckDbHandler;
 import org.magic.accountService.app.GameHistoryService;
+import org.magic.common.api.DraftGameStats;
 import org.magic.common.api.admin.AdminCheckResponse;
 import org.magic.common.api.admin.DonationStatsResponse;
 import org.magic.common.api.admin.ScryfallCacheStatusResponse;
 import org.magic.common.external.ScryfallBulkDataService;
 import org.magic.common.game.GameState;
 import org.magic.pyramidDraft.app.GameCoordination.GameCoordinationWorker;
+import org.magic.statsService.app.DraftStatsService;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -40,20 +42,43 @@ class AdminResourceTest {
     DeckDbHandler deckDbHandler;
     @Mock
     GameHistoryService gameHistoryService;
+    @Mock
+    DraftStatsService draftStatsService;
 
     AdminResource resource;
 
     @BeforeEach
     void setup() {
-        resource = new AdminResource(gameWorker, bulkDataService, accountDbHandler, deckDbHandler, gameHistoryService);
+        resource = new AdminResource(gameWorker, bulkDataService, accountDbHandler, deckDbHandler,
+                gameHistoryService, draftStatsService);
     }
 
     @Test
     void shouldGetDraftStats() {
-        Response response = resource.getDraftStats("pyramid");
+        var stats = new DraftGameStats("pyramid", 100, 40);
+        when(draftStatsService.getStats("pyramid")).thenReturn(Uni.createFrom().item(stats));
 
-        assertEquals(200, response.getStatus());
-        assertEquals(50, response.getEntity());
+        DraftGameStats result = resource.getDraftStats("pyramid").await().indefinitely();
+
+        assertEquals(stats, result);
+    }
+
+    @Test
+    void shouldReturn400ForUnknownDraftType() {
+        when(draftStatsService.getStats("sealed")).thenReturn(
+                Uni.createFrom().failure(new IllegalArgumentException("Unsupported draft type: sealed")));
+
+        WebApplicationException ex = assertThrows(WebApplicationException.class,
+                () -> resource.getDraftStats("sealed").await().indefinitely());
+
+        assertEquals(400, ex.getResponse().getStatus());
+    }
+
+    @Test
+    void shouldGetAccountCount() {
+        when(draftStatsService.getAccountCount()).thenReturn(Uni.createFrom().item(7L));
+
+        assertEquals(7L, resource.getAccountCount().await().indefinitely());
     }
 
     @Test

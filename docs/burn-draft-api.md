@@ -417,6 +417,11 @@ about the order of the lists, only the counts and that the IDs are in the pack.
 You can start a burn draft through the existing lobby flow instead of creating
 the game directly. All players keep their lobby tokens as game tokens.
 
+The lobby command API is unchanged, but lobby state is now pushed over a
+WebSocket instead of polled. See
+[`lobby-realtime-api.md`](lobby-realtime-api.md) for the ticket endpoint, event
+protocol, presence semantics, and frontend integration guide.
+
 ```jsonc
 // POST /lobby
 {
@@ -439,9 +444,15 @@ the game directly. All players keep their lobby tokens as game tokens.
 - Create returns `{ "lobby": {...}, "playerToken": "..." }` — keep the token.
 - `POST /lobby/{lobbyCode}/join` with `{ "displayName": "..." }` returns the same
   shape for each joiner.
-- `GET /lobby/{lobbyCode}` with header `X-Player-Token` polls (heartbeat).
+- `POST /lobby/{lobbyCode}/ws-ticket` with the player token returns a
+  single-use ticket; open `/ws/lobby/{lobbyCode}?ticket=...` to receive
+  `lobby.snapshot`, `lobby.updated`, `lobby.presence`, and `lobby.closed`
+  events.
+- `GET /lobby/{lobbyCode}` with header `X-Player-Token` remains available as a
+  polling fallback and heartbeat.
 - `POST /lobby/{lobbyCode}/start` with the host token starts the game; the
-  response lobby has `status: "STARTED"` and a `gameID`.
+  response lobby has `status: "STARTED"` and a `gameID`, and the push sends the
+  same state to connected clients.
 - `numberOfPacks` is derived from `players × packsPerPlayer`, so the lobby has
   no `numberOfPacks` key.
 

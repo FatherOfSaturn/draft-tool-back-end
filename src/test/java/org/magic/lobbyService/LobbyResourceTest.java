@@ -19,6 +19,7 @@ import org.magic.lobbyService.api.LobbyPlayer;
 import org.magic.lobbyService.api.LobbyStatus;
 import org.magic.lobbyService.api.StartGameRequest;
 import org.magic.lobbyService.app.LobbyService;
+import org.magic.lobbyService.ws.LobbyWsTicketService;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -31,11 +32,14 @@ class LobbyResourceTest {
     @Mock
     LobbyService lobbyService;
 
+    @Mock
+    LobbyWsTicketService wsTicketService;
+
     LobbyResource resource;
 
     @BeforeEach
     void setup() {
-        resource = new LobbyResource(lobbyService);
+        resource = new LobbyResource(lobbyService, wsTicketService);
     }
 
     @Test

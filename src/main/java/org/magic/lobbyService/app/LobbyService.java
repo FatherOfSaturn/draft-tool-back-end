@@ -1,7 +1,6 @@
 package org.magic.lobbyService.app;
 
 import java.security.SecureRandom;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -23,6 +22,7 @@ import org.magic.lobbyService.api.Lobby;
 import org.magic.lobbyService.api.LobbyPlayer;
 import org.magic.lobbyService.api.LobbyStatus;
 import org.magic.lobbyService.api.StartGameRequest;
+import org.magic.lobbyService.ws.LobbyEventHub;
 
 import io.quarkus.scheduler.Scheduled;
 import io.smallrye.mutiny.Uni;
@@ -41,8 +41,6 @@ public class LobbyService {
     private static final String CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private static final int CODE_LENGTH = 8;
     private static final int MAX_CODE_ATTEMPTS = 10;
-    private static final Duration STALE_PLAYER_TIMEOUT = Duration.ofSeconds(60);
-    private static final Duration HOST_ALONE_TIMEOUT = Duration.ofMinutes(5);
     private static final java.util.regex.Pattern CUBE_ID_PATTERN =
             java.util.regex.Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
@@ -50,11 +48,16 @@ public class LobbyService {
 
     private final LobbyDbHandler dbHandler;
     private final Instance<DraftTypeHandler> draftTypeHandlers;
+    private final LobbyEventHub eventHub;
+    private final LobbyCleanupSettings cleanupSettings;
 
     @Inject
-    public LobbyService(final LobbyDbHandler dbHandler, final Instance<DraftTypeHandler> draftTypeHandlers) {
+    public LobbyService(final LobbyDbHandler dbHandler, final Instance<DraftTypeHandler> draftTypeHandlers,
+                        final LobbyEventHub eventHub, final LobbyCleanupSettings cleanupSettings) {
         this.dbHandler = dbHandler;
         this.draftTypeHandlers = draftTypeHandlers;
+        this.eventHub = eventHub;
+        this.cleanupSettings = cleanupSettings;
     }
 
     /**
@@ -101,12 +104,15 @@ public class LobbyService {
                             null,
                             LobbyStatus.WAITING,
                             now,
-                            null
+                            now
                     );
                 })
                 .chain(lobby -> dbHandler.insertLobby(lobby)
-                        .invoke(ignored -> LOGGER.info("Created lobby {} for draft type {}",
-                                lobby.getLobbyCode(), request.draftType()))
+                        .invoke(ignored -> {
+                            LOGGER.info("Created lobby {} for draft type {}",
+                                    lobby.getLobbyCode(), request.draftType());
+                            eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                        })
                         .replaceWith(new JoinLobbyResponse(lobby, playerToken)));
     }
 
@@ -167,8 +173,11 @@ public class LobbyService {
                     lobby.setHostAloneSince(null);
 
                     return dbHandler.updateLobby(lobby)
-                            .invoke(ignored -> LOGGER.info("Player {} joined lobby {} at slot {}",
-                                    displayName, lobbyCode, slotIndex))
+                            .invoke(ignored -> {
+                                LOGGER.info("Player {} joined lobby {} at slot {}",
+                                        displayName, lobbyCode, slotIndex);
+                                eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                            })
                             .replaceWith(new JoinLobbyResponse(lobby, playerToken));
                 });
     }
@@ -197,7 +206,10 @@ public class LobbyService {
 
                     if (lobby.getPlayers().isEmpty()) {
                         return dbHandler.deleteLobby(lobbyCode)
-                                .invoke(ignored -> LOGGER.info("Deleted lobby {} (no players remaining)", lobbyCode))
+                                .invoke(ignored -> {
+                                    LOGGER.info("Deleted lobby {} (no players remaining)", lobbyCode);
+                                    eventHub.broadcastClosed(lobbyCode, "Lobby closed");
+                                })
                                 .replaceWith(lobby);
                     }
 
@@ -209,7 +221,21 @@ public class LobbyService {
                                 lobbyCode, newHost.getSlotIndex());
                     }
 
-                    return dbHandler.updateLobby(lobby).replaceWith(lobby);
+                    if (onlyHostRemains(lobby)) {
+                        if (lobby.getHostAloneSince() == null) {
+                            lobby.setHostAloneSince(Instant.now());
+                        }
+                    } else {
+                        lobby.setHostAloneSince(null);
+                    }
+
+                    return dbHandler.updateLobby(lobby)
+                            .invoke(ignored -> {
+                                eventHub.disconnectPlayer(lobbyCode, request.playerToken(),
+                                        "You left the lobby");
+                                eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                            })
+                            .replaceWith(lobby);
                 });
     }
 
@@ -248,12 +274,21 @@ public class LobbyService {
                     lobby.getPlayers().remove(target);
 
                     if (onlyHostRemains(lobby)) {
-                        lobby.setHostAloneSince(Instant.now());
+                        if (lobby.getHostAloneSince() == null) {
+                            lobby.setHostAloneSince(Instant.now());
+                        }
+                    } else {
+                        lobby.setHostAloneSince(null);
                     }
 
                     return dbHandler.updateLobby(lobby)
-                            .invoke(ignored -> LOGGER.info("Player {} kicked from lobby {}",
-                                    target.getDisplayName(), lobbyCode))
+                            .invoke(ignored -> {
+                                LOGGER.info("Player {} kicked from lobby {}",
+                                        target.getDisplayName(), lobbyCode);
+                                eventHub.disconnectPlayer(lobbyCode, target.getPlayerToken(),
+                                        "You were removed from the lobby");
+                                eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                            })
                             .replaceWith(lobby);
                 });
     }
@@ -268,14 +303,23 @@ public class LobbyService {
      */
     public Uni<Lobby> getLobby(final String lobbyCode, final String playerToken) {
         return dbHandler.findByCode(lobbyCode)
-                .map(lobby -> {
-                    if (playerToken != null) {
-                        lobby.getPlayers().stream()
-                                .filter(p -> playerToken.equals(p.getPlayerToken()))
-                                .findFirst()
-                                .ifPresent(p -> p.setLastPollAt(Instant.now()));
+                .chain(lobby -> {
+                    if (playerToken == null || playerToken.isBlank()) {
+                        return Uni.createFrom().item(lobby);
                     }
-                    return lobby;
+                    // Persist the heartbeat instead of mutating only the
+                    // in-memory copy, so stale-player cleanup can actually see
+                    // REST fallback polling activity. The in-memory copy is
+                    // updated too so the response reflects the same instant.
+                    Instant now = Instant.now();
+                    return dbHandler.touchPlayer(lobbyCode, playerToken, now)
+                            .map(ignored -> {
+                                lobby.getPlayers().stream()
+                                        .filter(player -> playerToken.equals(player.getPlayerToken()))
+                                        .findFirst()
+                                        .ifPresent(player -> player.setLastPollAt(now));
+                                return lobby;
+                            });
                 });
     }
 
@@ -342,7 +386,9 @@ public class LobbyService {
                     lobby.setStatus(LobbyStatus.STARTED);
                     return lobby;
                 })
-                .chain(started -> dbHandler.updateLobby(started).replaceWith(started))
+                .chain(started -> dbHandler.updateLobby(started)
+                        .invoke(ignored -> eventHub.broadcastUpdated(started, hostSlotIndex(started)))
+                        .replaceWith(started))
                 .invoke(started -> LOGGER.info("Lobby {} started game {}", lobbyCode, started.getGameID()))
                 .onFailure().call(t -> revertToWaiting(lobby))
                 .onFailure().transform(t -> {
@@ -353,20 +399,23 @@ public class LobbyService {
 
     private Uni<Void> revertToWaiting(final Lobby lobby) {
         lobby.setStatus(LobbyStatus.WAITING);
-        return dbHandler.updateLobby(lobby);
+        return dbHandler.updateLobby(lobby)
+                .invoke(ignored -> eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby)));
     }
 
     /**
      * Periodic heartbeat that removes stale players from waiting lobbies.
-     * A player is considered stale if their {@code lastPollAt} is older than 60 seconds.
-     * If the host was among the stale players, a new host is assigned.
-     * Empty lobbies are deleted immediately.
-     * Lobbies where the host is alone for more than 5 minutes are auto-deleted.
+     * A player is stale when their {@code lastPollAt} is older than
+     * {@code lobby.cleanup.stale-player-timeout}. If the host was among the
+     * stale players, a new host is assigned. Empty lobbies are deleted
+     * immediately. Lobbies where the host has been alone for longer than
+     * {@code lobby.cleanup.host-alone-timeout} are auto-deleted.
      */
     @Scheduled(every = "PT15S")
     Uni<Void> heartbeatCleanup() {
-        Instant staleCutoff = Instant.now().minus(STALE_PLAYER_TIMEOUT);
-        Instant aloneCutoff = Instant.now().minus(HOST_ALONE_TIMEOUT);
+        Instant now = Instant.now();
+        Instant staleCutoff = now.minus(cleanupSettings.stalePlayerTimeout());
+        Instant aloneCutoff = now.minus(cleanupSettings.hostAloneTimeout());
         return dbHandler.findLobbiesByStatus(LobbyStatus.WAITING)
                 .chain(lobbies -> cleanupLobby(lobbies, 0, staleCutoff, aloneCutoff));
     }
@@ -394,7 +443,10 @@ public class LobbyService {
 
         if (lobby.getPlayers().isEmpty()) {
             return dbHandler.deleteLobby(lobby.getLobbyCode())
-                    .invoke(ignored -> LOGGER.info("Heartbeat: deleted empty lobby {}", lobby.getLobbyCode()))
+                    .invoke(ignored -> {
+                        LOGGER.info("Heartbeat: deleted empty lobby {}", lobby.getLobbyCode());
+                        eventHub.broadcastClosed(lobby.getLobbyCode(), "Lobby closed after inactivity");
+                    })
                     .chain(() -> cleanupLobby(lobbies, index + 1, staleCutoff, aloneCutoff));
         }
 
@@ -408,23 +460,67 @@ public class LobbyService {
                     lobby.getLobbyCode(), newHost.getSlotIndex());
         }
 
+        boolean hostAloneChanged = false;
         if (onlyHostRemains(lobby)) {
             if (lobby.getHostAloneSince() == null) {
+                // Older documents may not have a persisted clock yet. Persist
+                // the transition instead of resetting it on every sweep.
                 lobby.setHostAloneSince(Instant.now());
+                hostAloneChanged = true;
             } else if (lobby.getHostAloneSince().isBefore(aloneCutoff)) {
                 return dbHandler.deleteLobby(lobby.getLobbyCode())
-                        .invoke(ignored -> LOGGER.info(
-                                "Heartbeat: deleted lobby {} (host alone > 5 min)", lobby.getLobbyCode()))
+                        .invoke(ignored -> {
+                            LOGGER.info("Heartbeat: deleted lobby {} (host alone too long)",
+                                    lobby.getLobbyCode());
+                            eventHub.broadcastClosed(lobby.getLobbyCode(),
+                                    "Lobby closed after inactivity");
+                        })
                         .chain(() -> cleanupLobby(lobbies, index + 1, staleCutoff, aloneCutoff));
             }
-        } else {
+        } else if (lobby.getHostAloneSince() != null) {
+            // Another player is present again (or the host is gone), so the
+            // host-alone clock is no longer meaningful.
             lobby.setHostAloneSince(null);
+            hostAloneChanged = true;
         }
 
-        Uni<Void> write = (!toRemove.isEmpty() || hostRemoved)
+        Uni<Void> write = (!toRemove.isEmpty() || hostAloneChanged)
                 ? dbHandler.updateLobby(lobby)
+                        .invoke(ignored -> {
+                            toRemove.forEach(player -> eventHub.disconnectPlayer(
+                                    lobby.getLobbyCode(), player.getPlayerToken(),
+                                    "Removed from lobby after inactivity"));
+                            eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                        })
                 : Uni.createFrom().voidItem();
         return write.chain(() -> cleanupLobby(lobbies, index + 1, staleCutoff, aloneCutoff));
+    }
+
+    /**
+     * Hourly hard cleanup that deletes any lobby older than
+     * {@code lobby.cleanup.max-lobby-age}, regardless of status. This is the
+     * safety net for lobbies that would otherwise be missed by the heartbeat
+     * rules (for example abandoned documents or long-lived host-only lobbies).
+     */
+    @Scheduled(every = "PT1H")
+    Uni<Void> maxLifetimeCleanup() {
+        Instant cutoff = Instant.now().minus(cleanupSettings.maxLobbyAge());
+        return dbHandler.findLobbiesCreatedBefore(cutoff)
+                .chain(lobbies -> deleteExpiredLobbies(lobbies, 0));
+    }
+
+    private Uni<Void> deleteExpiredLobbies(final List<Lobby> lobbies, final int index) {
+        if (index >= lobbies.size()) {
+            return Uni.createFrom().voidItem();
+        }
+        Lobby lobby = lobbies.get(index);
+        return dbHandler.deleteLobby(lobby.getLobbyCode())
+                .invoke(ignored -> {
+                    LOGGER.info("Max-lifetime cleanup: deleted lobby {} (created at {})",
+                            lobby.getLobbyCode(), lobby.getCreatedAt());
+                    eventHub.broadcastClosed(lobby.getLobbyCode(), "Lobby expired");
+                })
+                .chain(() -> deleteExpiredLobbies(lobbies, index + 1));
     }
 
     private Uni<String> generateUniqueCode(final int attempt) {
@@ -502,6 +598,20 @@ public class LobbyService {
         return lobby.getPlayers().stream()
                 .filter(player -> isHost(lobby, player))
                 .findFirst();
+    }
+
+    /**
+     * Resolves the current host's slot index. Clients cannot reliably derive
+     * this from {@code hostAccountID} for guest hosts, whose account ID is a
+     * hashed marker rather than a player-visible value.
+     *
+     * @param lobby the lobby
+     * @return the host slot index, or {@code null} when no host is present
+     */
+    public static Integer hostSlotIndex(final Lobby lobby) {
+        return findHostPlayer(lobby)
+                .map(LobbyPlayer::getSlotIndex)
+                .orElse(null);
     }
 
     /**

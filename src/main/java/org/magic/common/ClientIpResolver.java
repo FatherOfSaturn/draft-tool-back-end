@@ -61,6 +61,24 @@ public class ClientIpResolver {
     }
 
     /**
+     * Resolves the client IP from a raw Vert.x HTTP request, as seen by a
+     * WebSocket upgrade check.
+     *
+     * @param request the HTTP upgrade request
+     * @return the client IP, or {@code null} when the peer address is unavailable
+     */
+    public String fromHttpServerRequest(final io.vertx.core.http.HttpServerRequest request) {
+        var socketAddress = request.remoteAddress();
+        String remote = socketAddress instanceof java.net.InetSocketAddress inet
+                ? inet.getHostString()
+                : null;
+        return resolve(remote, () -> {
+            List<String> forwarded = request.headers().getAll(FORWARDED_HEADER);
+            return forwarded == null || forwarded.isEmpty() ? null : forwarded;
+        }, () -> null);
+    }
+
+    /**
      * Resolves the client IP from the Vert.x routing context of a resource
      * method.
      *

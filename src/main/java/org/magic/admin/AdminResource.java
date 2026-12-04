@@ -10,12 +10,14 @@ import org.magic.accountService.api.GameHistoryEntry;
 import org.magic.accountService.app.AccountDbHandler;
 import org.magic.accountService.app.DeckDbHandler;
 import org.magic.accountService.app.GameHistoryService;
+import org.magic.common.api.DraftGameStats;
 import org.magic.common.api.admin.AdminCheckResponse;
 import org.magic.common.api.admin.DonationStatsResponse;
 import org.magic.common.api.admin.ScryfallCacheStatusResponse;
 import org.magic.common.external.ScryfallBulkDataService;
 import org.magic.common.game.GameState;
 import org.magic.pyramidDraft.app.GameCoordination.GameCoordinationWorker;
+import org.magic.statsService.app.DraftStatsService;
 
 import io.smallrye.mutiny.Uni;
 import jakarta.annotation.security.RolesAllowed;
@@ -53,33 +55,52 @@ public class AdminResource {
     private final AccountDbHandler accountDbHandler;
     private final DeckDbHandler deckDbHandler;
     private final GameHistoryService gameHistoryService;
+    private final DraftStatsService draftStatsService;
 
     @Inject
     public AdminResource(final GameCoordinationWorker gameWorker,
                          final ScryfallBulkDataService bulkDataService,
                          final AccountDbHandler accountDbHandler,
                          final DeckDbHandler deckDbHandler,
-                         final GameHistoryService gameHistoryService) {
+                         final GameHistoryService gameHistoryService,
+                         final DraftStatsService draftStatsService) {
         this.gameWorker = gameWorker;
         this.bulkDataService = bulkDataService;
         this.accountDbHandler = accountDbHandler;
         this.deckDbHandler = deckDbHandler;
         this.gameHistoryService = gameHistoryService;
+        this.draftStatsService = draftStatsService;
     }
 
     /**
      * Returns draft statistics for a given draft type.
      *
-     * @param draftType the type of draft to retrieve stats for (e.g. "pyramid", "sealed")
-     * @return a JSON response containing the draft stat count
+     * @param draftType the type of draft to retrieve stats for ({@code pyramid},
+     *                  {@code classic}, or {@code burn})
+     * @return the total and completed game counts, or 400 for an unknown type
      */
     @GET
     @Path("/stats/drafts/{draftType}")
     @Operation(summary = "Get draft stats",
-            description = "Returns the draft game count for the given draft type.")
-    public Response getDraftStats(@PathParam("draftType") final String draftType) {
-        // TODO: Query database for draft statistics by draftType
-        return Response.ok(50).build();
+            description = "Returns the total and completed game counts for the given draft type.")
+    public Uni<DraftGameStats> getDraftStats(
+            @PathParam("draftType") @Size(max = 20) final String draftType) {
+        return draftStatsService.getStats(draftType)
+                .onFailure(IllegalArgumentException.class)
+                .transform(failure -> new WebApplicationException(failure, Response.Status.BAD_REQUEST));
+    }
+
+    /**
+     * Returns the total number of registered accounts.
+     *
+     * @return the account count
+     */
+    @GET
+    @Path("/stats/accounts")
+    @Operation(summary = "Get account count",
+            description = "Returns the total number of registered accounts.")
+    public Uni<Long> getAccountCount() {
+        return draftStatsService.getAccountCount();
     }
 
     /**
