@@ -51,12 +51,86 @@ deployment; scaling out requires a shared bus and ticket store. Lobby cleanup
 timings are configurable (`lobby.cleanup.*`), including an hourly hard-expiry
 sweep that removes any lobby older than one hour by default.
 
+The lobby browser uses `GET /lobby` and the public `/ws/lobbies` directory
+socket. Lobbies can be public or private; private lobbies require a passkey to
+join and store only a salted hash. The directory lists the creator's display
+name, draft type, player counts, and `createdAt`; clients derive lobby age
+locally. Hosts are never reassigned: when the host leaves, or is removed as
+stale, the lobby is deleted and its sockets are closed.
+
 A turn is submitted as `POST /burn-game/{gameID}/draft` with
 `{ "draftCardIds": [...], "burnCardIds": [...] }` and the `X-Player-Token`
 header. When a pack holds fewer cards than the draft+burn quota, the turn drafts
 as much of the draft quota as possible and the leftovers are burned
 (`burn_extras`) or drafted too (`draft_extras`). Game creation is rejected when
 `players × packsPerPlayer × cardsPerPack` exceeds the cube's card count.
+
+## Frontend integration updates
+
+The lobby-browser and private-lobby backend changes require the following
+frontend work. The detailed wire contract is in
+[`docs/lobby-realtime-api.md`](docs/lobby-realtime-api.md).
+
+### Create lobby
+
+- Add an optional display-name field. Omit `hostDisplayName` when it is blank;
+  the backend stores `"Anonymous Player"`.
+- Send `hostAccountID` only when the client already has an account ID; omit it
+  for guests. It is no longer required.
+- Add a public/private choice. For private lobbies, require a passkey (maximum
+  64 characters) and send it with the create request:
+
+  ```json
+  {
+    "draftType": "pyramid",
+    "config": { "cubeID": "my-cube" },
+    "hostDisplayName": "Alice",
+    "privateLobby": true,
+    "passkey": "friends-only"
+  }
+  ```
+
+- Existing `Lobby` responses and events now include `creatorDisplayName` and
+  `privateLobby`. Passkey fields are never returned. For the host, prefer
+  `hostSlotIndex` from realtime events over `hostAccountID`, which may be a guest
+  marker.
+
+### Lobby browser
+
+- Add a list view backed by `GET /lobby` and/or a single shared `/ws/lobbies`
+  connection.
+- Use `GET /lobby?draftType=pyramid&availableOnly=true&limit=50` for optional
+  filters. Results contain only `WAITING` lobbies, newest first, with a maximum
+  limit of 100.
+- Render `creatorDisplayName`, `draftType`, `currentPlayers`/`maxPlayers`,
+  `vacantSlots`, `privateLobby`, and `createdAt`.
+- Calculate lobby age locally from `createdAt` and refresh it with a client-side
+  timer. Do not poll or expect server events solely to update age.
+- Keep private lobbies visible in the list and show a private badge.
+- Prompt for a passkey when joining a private lobby, send it as `passkey` in
+  `POST /lobby/{lobbyCode}/join`, and handle `403` as a missing or incorrect
+  passkey. Do not send a passkey to `GET /lobby/{lobbyCode}`.
+
+### Directory WebSocket
+
+- Connect to `/ws/lobbies` when using push instead of REST. It is public and
+  read-only, so no ticket is required.
+- On `lobby.directory.snapshot`, replace the whole list. On
+  `lobby.directory.upsert`, replace the entry with the same `lobbyCode`. On
+  `lobby.directory.removed`, delete that entry.
+- Keep one directory socket for the app/session and reconnect with a fresh
+  snapshot after disconnects. The handshake is rate-limited per IP, so use
+  backoff and avoid creating a socket per component.
+- The server does not send periodic age updates.
+
+### Host and lobby closure
+
+- Remove host-transfer/reassignment UI. A host leaving, or being cleaned up as
+  stale, deletes the lobby for everyone.
+- Handle `lobby.closed` and WebSocket close code `4004` by dropping local lobby
+  state, stopping reconnects, and returning to the lobby list.
+- Kicked or removed players receive `lobby.removed` and close code `4003`;
+  return them to the lobby list as well.
 
 ## Reactive architecture
 

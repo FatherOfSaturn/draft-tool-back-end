@@ -1,10 +1,7 @@
 package org.magic.lobbyService.ws;
 
-import java.net.URI;
 import java.time.Duration;
-import java.util.Arrays;
-import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.Optional;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,7 +37,7 @@ public class LobbyWsUpgradeCheck implements HttpUpgradeCheck {
     private final boolean rateLimitEnabled;
     private final int handshakeMax;
     private final Duration handshakeWindow;
-    private final Set<String> allowedOrigins;
+    private final WsOriginPolicy originPolicy;
 
     @Inject
     public LobbyWsUpgradeCheck(
@@ -50,14 +47,14 @@ public class LobbyWsUpgradeCheck implements HttpUpgradeCheck {
             @ConfigProperty(name = "rate-limit.enabled", defaultValue = "true") final boolean rateLimitEnabled,
             @ConfigProperty(name = "rate-limit.lobby-ws.max", defaultValue = "60") final int handshakeMax,
             @ConfigProperty(name = "rate-limit.lobby-ws.window", defaultValue = "PT60S") final Duration handshakeWindow,
-            @ConfigProperty(name = "lobby.ws.allowed-origins", defaultValue = "") final String allowedOrigins) {
+            @ConfigProperty(name = "lobby.ws.allowed-origins") final Optional<String> allowedOrigins) {
         this.ticketService = ticketService;
         this.rateLimiter = rateLimiter;
         this.clientIpResolver = clientIpResolver;
         this.rateLimitEnabled = rateLimitEnabled;
         this.handshakeMax = handshakeMax;
         this.handshakeWindow = handshakeWindow;
-        this.allowedOrigins = parseOrigins(allowedOrigins);
+        this.originPolicy = new WsOriginPolicy(allowedOrigins.orElse(""));
     }
 
     @Override
@@ -73,7 +70,7 @@ public class LobbyWsUpgradeCheck implements HttpUpgradeCheck {
         }
 
         HttpServerRequest request = context.httpRequest();
-        if (!originAllowed(request)) {
+        if (!originPolicy.isAllowed(request)) {
             return CheckResult.rejectUpgrade(403);
         }
 
@@ -96,61 +93,4 @@ public class LobbyWsUpgradeCheck implements HttpUpgradeCheck {
                 });
     }
 
-    /**
-     * Browsers send an {@code Origin} header. Requests without one (non-browser
-     * clients and tests) are allowed. When an allowlist is configured, an
-     * origin must match it or the request's own host.
-     */
-    private boolean originAllowed(final HttpServerRequest request) {
-        String origin = request.getHeader("Origin");
-        if (origin == null || origin.isBlank()) {
-            return true;
-        }
-        String normalized = stripTrailingSlash(origin.trim());
-        if (allowedOrigins.contains(normalized)) {
-            return true;
-        }
-        String host = request.getHeader("Host");
-        if (host == null || host.isBlank()) {
-            return false;
-        }
-        try {
-            URI originUri = URI.create(normalized);
-            URI hostUri = URI.create(request.scheme() + "://" + host);
-            return equalsIgnoreCase(originUri.getHost(), hostUri.getHost())
-                    && effectivePort(originUri) == effectivePort(hostUri);
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-    }
-
-    private static int effectivePort(final URI uri) {
-        if (uri.getPort() != -1) {
-            return uri.getPort();
-        }
-        return "https".equalsIgnoreCase(uri.getScheme()) || "wss".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
-    }
-
-    private static boolean equalsIgnoreCase(final String left, final String right) {
-        return left != null && left.equalsIgnoreCase(right);
-    }
-
-    private static String stripTrailingSlash(final String value) {
-        int end = value.length();
-        while (end > 0 && value.charAt(end - 1) == '/') {
-            end--;
-        }
-        return value.substring(0, end);
-    }
-
-    private static Set<String> parseOrigins(final String configured) {
-        if (configured == null || configured.isBlank()) {
-            return Set.of();
-        }
-        return Arrays.stream(configured.split(","))
-                .map(String::trim)
-                .filter(value -> !value.isBlank())
-                .map(LobbyWsUpgradeCheck::stripTrailingSlash)
-                .collect(Collectors.toUnmodifiableSet());
-    }
 }

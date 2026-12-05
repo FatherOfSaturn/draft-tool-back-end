@@ -10,6 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.magic.lobbyService.api.CreateLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyResponse;
 import org.magic.lobbyService.api.KickPlayerRequest;
@@ -17,6 +18,7 @@ import org.magic.lobbyService.api.LeaveLobbyRequest;
 import org.magic.lobbyService.api.Lobby;
 import org.magic.lobbyService.api.LobbyPlayer;
 import org.magic.lobbyService.api.LobbyStatus;
+import org.magic.lobbyService.api.LobbySummary;
 import org.magic.lobbyService.api.StartGameRequest;
 import org.magic.lobbyService.app.LobbyService;
 import org.magic.lobbyService.ws.LobbyWsTicketService;
@@ -73,6 +75,44 @@ class LobbyResourceTest {
                 () -> resource.joinLobby("ABC12", new JoinLobbyRequest("acc-1", "P")).await().indefinitely());
 
         assertEquals(409, ex.getResponse().getStatus());
+    }
+
+    @Test
+    void shouldMapInvalidPrivatePasskeyTo403() {
+        when(lobbyService.joinLobby(eq("ABC12"), any()))
+                .thenReturn(Uni.createFrom().failure(new SecurityException("Invalid passkey for private lobby")));
+
+        WebApplicationException ex = assertThrows(WebApplicationException.class,
+                () -> resource.joinLobby("ABC12", new JoinLobbyRequest("acc-1", "P", "wrong"))
+                        .await().indefinitely());
+
+        assertEquals(403, ex.getResponse().getStatus());
+    }
+
+    @Test
+    void shouldMapPrivateLobbyMissingPasskeyTo400() {
+        when(lobbyService.createLobby(any()))
+                .thenReturn(Uni.createFrom().failure(
+                        new IllegalStateException("passkey is required for a private lobby")));
+
+        WebApplicationException ex = assertThrows(WebApplicationException.class,
+                () -> resource.createLobby(new CreateLobbyRequest(
+                        "pyramid", Map.of(), "host-1", "Host", 2, 2, true, null))
+                        .await().indefinitely());
+
+        assertEquals(400, ex.getResponse().getStatus());
+    }
+
+    @Test
+    void shouldReturnLobbySummaries() {
+        LobbySummary summary = new LobbySummary("ABC12", "pyramid", "Host", false,
+                1, 2, 4, 3, LobbyStatus.WAITING, Instant.now());
+        when(lobbyService.listLobbies(eq("pyramid"), eq(true), eq(25)))
+                .thenReturn(Uni.createFrom().item(List.of(summary)));
+
+        List<LobbySummary> result = resource.listLobbies("pyramid", true, 25).await().indefinitely();
+
+        assertEquals(List.of(summary), result);
     }
 
     @Test

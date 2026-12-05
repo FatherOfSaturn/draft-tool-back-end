@@ -7,8 +7,10 @@ and closure.
 
 - Polling `GET /lobby/{lobbyCode}` as the primary state mechanism is deprecated.
 - `GET /lobby/{lobbyCode}` remains available as a fallback and for compatibility.
-- Existing create/join/leave/kick/start REST requests and responses are
-  unchanged.
+- `GET /lobby` lists waiting lobbies for the public lobby browser, and
+  `/ws/lobbies` pushes the same directory without polling.
+- Create/join gained optional private-lobby and passkey fields. Leaving as the
+  host now deletes the lobby instead of transferring host ownership.
 
 ---
 
@@ -145,6 +147,7 @@ Sent once after connecting.
     "draftType": "pyramid",
     "config": { "cubeID": "my-cube" },
     "hostAccountID": "acct-1",
+    "creatorDisplayName": "Alice",
     "players": [
       {
         "accountID": "acct-1",
@@ -156,6 +159,7 @@ Sent once after connecting.
     "minPlayers": 2,
     "maxPlayers": 12,
     "gameID": null,
+    "privateLobby": false,
     "status": "WAITING",
     "createdAt": "2026-12-04T11:59:45Z",
     "hostAloneSince": null
@@ -169,8 +173,11 @@ events.
 
 ### `lobby.updated`
 
-Sent after a successful join, leave, kick, host reassignment, start, or
-stale-player cleanup. The `lobby` field contains the full new state.
+Sent after a successful join, leave, kick, start, or stale-player cleanup. The
+`lobby` field contains the full new state.
+
+When the host leaves, the lobby is deleted instead of reassigned. Connected
+players receive `lobby.closed` and the lobby disappears from the directory.
 
 When `status` becomes `STARTED`, navigate to the game using `lobby.gameID`.
 There is no separate `lobby.started` event.
@@ -260,6 +267,8 @@ code `4001`.
   timeout so a quick reconnect does not lose their seat.
 - A lobby with only its host remaining is deleted after the configurable
   host-alone timeout.
+- If the host leaves explicitly, or is removed as stale, the whole lobby is
+  deleted immediately. There is no host reassignment.
 - Every lobby, regardless of status, is hard-deleted once it is older than the
   configurable max lobby age. This hourly safety net prevents abandoned lobby
   documents from lingering indefinitely.
@@ -267,7 +276,113 @@ code `4001`.
 
 ---
 
-## 6. Reconnect behavior
+## 6. Lobby browser and private lobbies
+
+### REST directory
+
+```http
+GET /lobby?draftType=pyramid&availableOnly=true&limit=50
+```
+
+Only `WAITING` lobbies are returned, newest first. Filters are optional:
+`draftType` is case-insensitive, `availableOnly=true` excludes full lobbies,
+and `limit` is capped at 100.
+
+```json
+[
+  {
+    "lobbyCode": "ABCD1234",
+    "draftType": "burn",
+    "creatorDisplayName": "Alice",
+    "privateLobby": true,
+    "currentPlayers": 3,
+    "minPlayers": 2,
+    "maxPlayers": 8,
+    "vacantSlots": 5,
+    "status": "WAITING",
+    "createdAt": "2026-12-04T12:00:00Z"
+  }
+]
+```
+
+`createdAt` is the only time field. Clients should derive lobby age locally and
+avoid polling solely to refresh it.
+
+### Private lobbies
+
+Create a private lobby by adding `privateLobby` and `passkey`:
+
+```json
+{
+  "draftType": "pyramid",
+  "config": { "cubeID": "my-cube" },
+  "hostDisplayName": "Alice",
+  "privateLobby": true,
+  "passkey": "friends-only"
+}
+```
+
+`hostAccountID` and `hostDisplayName` are optional. A missing display name
+defaults to `"Anonymous Player"`. The passkey is stored as a salted hash and is
+never returned by any endpoint or event.
+
+Join with the passkey:
+
+```json
+{
+  "displayName": "Bob",
+  "passkey": "friends-only"
+}
+```
+
+A missing or incorrect passkey returns `403`. The passkey is not required for
+`GET /lobby/{lobbyCode}` or for connecting to the per-lobby WebSocket.
+
+### Public directory WebSocket
+
+```text
+ws://host/ws/lobbies
+wss://host/ws/lobbies
+```
+
+This socket is public and read-only. It needs no ticket, but the same Origin
+checks and a per-IP handshake limit apply. The client receives a snapshot on
+connect, then one event per lobby change:
+
+```json
+{
+  "type": "lobby.directory.snapshot",
+  "revision": 1,
+  "lobbies": [ /* LobbySummary objects */ ],
+  "occurredAt": "2026-12-04T12:00:00Z"
+}
+```
+
+```json
+{
+  "type": "lobby.directory.upsert",
+  "revision": 2,
+  "lobby": { /* one LobbySummary */ },
+  "occurredAt": "2026-12-04T12:00:05Z"
+}
+```
+
+```json
+{
+  "type": "lobby.directory.removed",
+  "revision": 3,
+  "lobbyCode": "ABCD1234",
+  "occurredAt": "2026-12-04T12:00:10Z"
+}
+```
+
+Keep a map keyed by `lobbyCode`: replace it on snapshot, replace one entry on
+upsert, and delete one entry on removal. There are no periodic age updates.
+Reconnect with a new snapshot rather than trying to replay missed revisions.
+
+---
+
+## 7. Reconnect behavior
 
 Reconnect with a **fresh ticket** every time:
 
@@ -292,7 +407,7 @@ missed events.
 
 ---
 
-## 7. REST command fallback
+## 8. REST command fallback
 
 If WebSockets are unavailable, keep using the existing REST API:
 
@@ -309,7 +424,7 @@ Polling is a fallback only. Prefer the socket whenever it is available.
 
 ---
 
-## 8. Minimal JavaScript client
+## 9. Minimal JavaScript client
 
 ```js
 async function openLobbySocket(lobbyCode, playerToken, onEvent) {
@@ -371,7 +486,7 @@ function handleLobbyEvent(event) {
 
 ---
 
-## 9. Security notes
+## 10. Security notes
 
 - Tickets are single-use and expire in 30 seconds.
 - Invalid tickets are rejected during the HTTP upgrade, before a socket opens.
@@ -380,6 +495,9 @@ function handleLobbyEvent(event) {
   `LOBBY_WS_ALLOWED_ORIGINS` (comma-separated, e.g.
   `https://app.example.com,https://staging.example.com`).
 - Handshakes are rate-limited per client IP.
+- The public `/ws/lobbies` socket needs no ticket but uses the same Origin
+  policy and a separate, tighter handshake limit.
+- Private-lobby passkeys are stored as salted hashes and never serialized.
 - Use `wss` in production.
 - The ticket appears in the access-log URL, but it is consumed during the
   handshake and can never be replayed.
@@ -391,7 +509,7 @@ routing.
 
 ---
 
-## 10. Configuration
+## 11. Configuration
 
 | Property | Default | Purpose |
 |---|---|---|
@@ -401,17 +519,19 @@ routing.
 | `lobby.ws.ticket-ttl` | `PT30S` | Ticket lifetime |
 | `lobby.ws.allowed-origins` | empty | Extra browser origins; empty means same-origin only |
 | `LOBBY_WS_ALLOWED_ORIGINS` | — | Environment override for the origin allowlist |
-| `rate-limit.lobby-ws.max` | `60` | Handshakes per client IP per window |
-| `rate-limit.lobby-ws.window` | `PT60S` | Handshake rate-limit window |
+| `rate-limit.lobby-ws.max` | `60` | Per-lobby handshakes per client IP per window |
+| `rate-limit.lobby-ws.window` | `PT60S` | Per-lobby handshake rate-limit window |
+| `rate-limit.lobby-directory-ws.max` | `10` | Public directory handshakes per client IP per window |
+| `rate-limit.lobby-directory-ws.window` | `PT60S` | Public directory handshake rate-limit window |
 | `rate-limit.enabled` | `true` | Master switch for REST and handshake limits |
 | `quarkus.websockets-next.server.auto-ping-interval` | `20s` | Server ping interval |
-| `quarkus.websockets-next.server.max-message-size` | `16384` | Max inbound frame size |
+| `quarkus.websockets-next.server.max-message-size` | `65536` | Max frame size; sized for a 100-lobby directory snapshot |
 | `quarkus.websockets-next.server.max-pending-messages` | `16` | Per-connection backpressure |
-| `quarkus.http.limits.max-connections` | `1000` | Total HTTP/WebSocket connection cap |
+| `quarkus.http.limits.max-connections` | `5000` | Total HTTP/WebSocket connection cap |
 
 ---
 
-## 11. Close codes
+## 12. Close codes
 
 | Code | Meaning |
 |---|---|

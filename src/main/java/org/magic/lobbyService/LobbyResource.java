@@ -1,11 +1,14 @@
 package org.magic.lobbyService;
 
+import java.util.List;
+
 import org.magic.lobbyService.api.CreateLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyResponse;
 import org.magic.lobbyService.api.KickPlayerRequest;
 import org.magic.lobbyService.api.LeaveLobbyRequest;
 import org.magic.lobbyService.api.Lobby;
+import org.magic.lobbyService.api.LobbySummary;
 import org.magic.lobbyService.api.StartGameRequest;
 import org.magic.lobbyService.api.WsTicketRequest;
 import org.magic.lobbyService.api.WsTicketResponse;
@@ -14,13 +17,17 @@ import org.magic.lobbyService.ws.LobbyWsTicketService;
 
 import io.smallrye.mutiny.Uni;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
@@ -66,7 +73,8 @@ public class LobbyResource {
                 .map(response -> Response.status(Response.Status.CREATED).entity(response).build())
                 .onFailure(IllegalStateException.class)
                 .transform(t -> {
-                    if (t.getMessage() != null && t.getMessage().contains("Unsupported draft type")) {
+                    if (t.getMessage() != null && (t.getMessage().contains("Unsupported draft type")
+                            || t.getMessage().contains("passkey"))) {
                         return new WebApplicationException(t.getMessage(), Response.Status.BAD_REQUEST);
                     }
                     return new WebApplicationException(t.getMessage(), Response.Status.INTERNAL_SERVER_ERROR);
@@ -85,13 +93,16 @@ public class LobbyResource {
     @Consumes(MediaType.APPLICATION_JSON)
     @Operation(summary = "Join a lobby",
             description = "Joins a waiting lobby. Returns the updated lobby and the player's lobby token. " +
-                    "Returns 409 on conflicts (already in lobby, name taken, full) and 404 if the lobby is missing.")
+                    "Returns 409 on conflicts (already in lobby, name taken, full), 403 for a missing or " +
+                    "incorrect private-lobby passkey, and 404 if the lobby is missing.")
     public Uni<JoinLobbyResponse> joinLobby(@PathParam("lobbyCode") @Size(max = 8) final String lobbyCode,
                                              @Valid final JoinLobbyRequest request) {
         return lobbyService.joinLobby(lobbyCode, request)
                 .onFailure(IllegalStateException.class)
                 .transform(t -> new WebApplicationException(t.getMessage(),
-                        isJoinConflict(t) ? Response.Status.CONFLICT : Response.Status.NOT_FOUND));
+                        isJoinConflict(t) ? Response.Status.CONFLICT : Response.Status.NOT_FOUND))
+                .onFailure(SecurityException.class)
+                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.FORBIDDEN));
     }
 
     /**
@@ -116,18 +127,18 @@ public class LobbyResource {
     }
 
     /**
-     * Leaves a lobby. If the leaving player was the host, a new host is assigned.
+     * Leaves a lobby. If the leaving player is the host, the lobby is deleted.
      *
      * @param lobbyCode the lobby to leave
      * @param request   identifies the player to remove
-     * @return the updated lobby
+     * @return the updated or deleted lobby
      */
     @POST
     @Path("/{lobbyCode}/leave")
     @Consumes(MediaType.APPLICATION_JSON)
     @Operation(summary = "Leave a lobby",
-            description = "Removes the identified player from a lobby; a new host is assigned if the host leaves. " +
-                    "Returns 404 if the lobby or player is missing.")
+            description = "Removes the identified player from a lobby. If the host leaves, the lobby is deleted " +
+                    "and all remaining players are disconnected. Returns 404 if the lobby or player is missing.")
     public Uni<Lobby> leaveLobby(@PathParam("lobbyCode") @Size(max = 8) final String lobbyCode,
                                   @Valid final LeaveLobbyRequest request) {
         return lobbyService.leaveLobby(lobbyCode, request)
@@ -163,6 +174,28 @@ public class LobbyResource {
                 .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.FORBIDDEN))
                 .onFailure(IllegalStateException.class)
                 .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.NOT_FOUND));
+    }
+
+    /**
+     * Lists waiting lobbies for the public lobby browser. Private lobbies are
+     * included and flagged, but passkeys and player tokens are never exposed.
+     *
+     * @param draftType     optional draft-type filter
+     * @param availableOnly when true, only lobbies with at least one vacant slot
+     * @param limit         maximum number of summaries, between 1 and 100
+     * @return waiting lobby summaries, newest first
+     */
+    @GET
+    @Path("/")
+    @Operation(summary = "List waiting lobbies",
+            description = "Returns public summaries of waiting lobbies, newest first. Private lobbies are " +
+                    "included and marked private. Filter by draftType or availability, and cap results with " +
+                    "limit (1-100).")
+    public Uni<List<LobbySummary>> listLobbies(
+            @QueryParam("draftType") @Size(max = 30) final String draftType,
+            @QueryParam("availableOnly") @DefaultValue("false") final boolean availableOnly,
+            @QueryParam("limit") @DefaultValue("50") @Min(1) @Max(100) final int limit) {
+        return lobbyService.listLobbies(draftType, availableOnly, limit);
     }
 
     /**

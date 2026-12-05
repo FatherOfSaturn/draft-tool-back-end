@@ -63,8 +63,9 @@ class LobbyApiIT {
         It.assertFieldOrder(response, List.of("lobby", "playerToken"));
         JsonNode lobby = response.get("lobby");
         It.assertFieldOrder(lobby, List.of(
-                "lobbyCode", "draftType", "config", "hostAccountID", "players",
-                "minPlayers", "maxPlayers", "gameID", "status", "createdAt", "hostAloneSince"));
+                "lobbyCode", "draftType", "config", "hostAccountID", "creatorDisplayName", "players",
+                "minPlayers", "maxPlayers", "gameID", "privateLobby", "status", "createdAt",
+                "hostAloneSince"));
         It.assertFieldOrder(lobby.get("players").get(0), List.of(
                 "accountID", "displayName", "slotIndex", "lastPollAt"));
         assertFalse(lobby.toString().contains("playerToken"), "lobby playerToken leaked");
@@ -106,8 +107,9 @@ class LobbyApiIT {
                 .statusCode(200)
                 .extract().asString());
         It.assertFieldOrder(polled, List.of(
-                "lobbyCode", "draftType", "config", "hostAccountID", "players",
-                "minPlayers", "maxPlayers", "gameID", "status", "createdAt", "hostAloneSince"));
+                "lobbyCode", "draftType", "config", "hostAccountID", "creatorDisplayName", "players",
+                "minPlayers", "maxPlayers", "gameID", "privateLobby", "status", "createdAt",
+                "hostAloneSince"));
         assertEquals("WAITING", polled.get("status").asText());
 
         // --- Kick: host kicks slot 2, non-host gets 403 ----------------------
@@ -119,8 +121,9 @@ class LobbyApiIT {
                 .statusCode(200)
                 .extract().asString());
         It.assertFieldOrder(kicked, List.of(
-                "lobbyCode", "draftType", "config", "hostAccountID", "players",
-                "minPlayers", "maxPlayers", "gameID", "status", "createdAt", "hostAloneSince"));
+                "lobbyCode", "draftType", "config", "hostAccountID", "creatorDisplayName", "players",
+                "minPlayers", "maxPlayers", "gameID", "privateLobby", "status", "createdAt",
+                "hostAloneSince"));
         assertEquals(2, kicked.get("players").size());
         assertFalse(kicked.toString().contains("playerToken"), "kicked lobby leaked playerToken");
 
@@ -171,6 +174,73 @@ class LobbyApiIT {
 
         // The started lobbies with invalid code are 404
         given().when().get("/lobby/nocodex").then().statusCode(404);
+    }
+
+    @Test
+    void privateLobbyBrowserAndHostLeaveDeletesLobby() {
+        JsonNode created = It.tree(given()
+                .contentType("application/json")
+                .body("""
+                      {
+                        "draftType": "pyramid",
+                        "config": {"cubeID": "it-private-cube", "numberOfDoubleDraftPicksPerPlayer": 0},
+                        "hostDisplayName": "Private Host",
+                        "privateLobby": true,
+                        "passkey": "sesame",
+                        "minPlayers": 2,
+                        "maxPlayers": 3
+                      }""")
+                .when().post("/lobby")
+                .then()
+                .statusCode(201)
+                .extract().asString());
+        String code = created.get("lobby").get("lobbyCode").asText();
+        String hostToken = created.get("playerToken").asText();
+        String createdBody = created.toString();
+        assertTrue(created.get("lobby").get("privateLobby").asBoolean());
+        assertEquals("Private Host", created.get("lobby").get("creatorDisplayName").asText());
+        assertFalse(createdBody.contains("sesame"), "raw passkey leaked");
+        assertFalse(createdBody.contains("passkeyHash"), "passkey hash leaked");
+
+        JsonNode list = It.tree(given()
+                .when().get("/lobby?draftType=pyramid&limit=100")
+                .then()
+                .statusCode(200)
+                .extract().asString());
+        JsonNode summary = null;
+        for (JsonNode candidate : list) {
+            if (code.equals(candidate.get("lobbyCode").asText())) {
+                summary = candidate;
+                break;
+            }
+        }
+        assertNotNull(summary, "created lobby missing from GET /lobby");
+        It.assertFieldOrder(summary, List.of(
+                "lobbyCode", "draftType", "creatorDisplayName", "privateLobby", "currentPlayers",
+                "minPlayers", "maxPlayers", "vacantSlots", "status", "createdAt"));
+        assertEquals("Private Host", summary.get("creatorDisplayName").asText());
+        assertTrue(summary.get("privateLobby").asBoolean());
+        assertEquals(1, summary.get("currentPlayers").asInt());
+        assertEquals(2, summary.get("vacantSlots").asInt());
+
+        given()
+                .contentType("application/json")
+                .body("{\"displayName\": \"Guest\", \"passkey\": \"wrong\"}")
+                .when().post("/lobby/{lobbyCode}/join", code)
+                .then()
+                .statusCode(403);
+
+        JsonNode joined = join(code, "{\"displayName\": \"Guest\", \"passkey\": \"sesame\"}");
+        assertEquals(2, joined.get("lobby").get("players").size());
+
+        given()
+                .contentType("application/json")
+                .body("{\"playerToken\": \"%s\"}".formatted(hostToken))
+                .when().post("/lobby/{lobbyCode}/leave", code)
+                .then()
+                .statusCode(200);
+
+        given().when().get("/lobby/{lobbyCode}", code).then().statusCode(404);
     }
 
     @Test

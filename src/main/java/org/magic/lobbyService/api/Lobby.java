@@ -7,6 +7,7 @@ import java.util.Map;
 import org.bson.codecs.pojo.annotations.BsonId;
 import org.bson.codecs.pojo.annotations.BsonProperty;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
@@ -24,8 +25,9 @@ import io.quarkus.mongodb.panache.common.MongoEntity;
 @Data
 @AllArgsConstructor
 @NoArgsConstructor
-@JsonPropertyOrder({ "lobbyCode", "draftType", "config", "hostAccountID", "players",
-                     "minPlayers", "maxPlayers", "gameID", "status", "createdAt" })
+@JsonPropertyOrder({ "lobbyCode", "draftType", "config", "hostAccountID", "creatorDisplayName", "players",
+                     "minPlayers", "maxPlayers", "gameID", "privateLobby", "status", "createdAt",
+                     "hostAloneSince" })
 @MongoEntity(collection = "Lobbies")
 public class Lobby {
 
@@ -72,4 +74,41 @@ public class Lobby {
     @BsonProperty("hostAloneSince")
     @JsonProperty("hostAloneSince")
     private Instant hostAloneSince;
+
+    @BsonProperty("creatorDisplayName")
+    @JsonProperty("creatorDisplayName")
+    private String creatorDisplayName;
+
+    @BsonProperty("privateLobby")
+    @JsonProperty("privateLobby")
+    private boolean privateLobby;
+
+    @BsonProperty("passkeyHash")
+    @JsonIgnore
+    private String passkeyHash;
+
+    @BsonProperty("passkeySalt")
+    @JsonIgnore
+    private String passkeySalt;
+
+    /**
+     * Backwards-compatible constructor used by older persisted documents and
+     * tests. New lobbies should use the Lombok-generated all-args constructor so
+     * creator and private-lobby metadata are explicit.
+     */
+    public Lobby(final String lobbyCode, final String draftType, final Map<String, Object> config,
+                 final String hostAccountID, final List<LobbyPlayer> players, final int minPlayers,
+                 final int maxPlayers, final String gameID, final LobbyStatus status,
+                 final Instant createdAt, final Instant hostAloneSince) {
+        this(lobbyCode, draftType, config, hostAccountID, players, minPlayers, maxPlayers, gameID,
+                status, createdAt, hostAloneSince, fallbackCreatorName(players), false, null, null);
+    }
+
+    private static String fallbackCreatorName(final List<LobbyPlayer> players) {
+        if (players == null || players.isEmpty()) {
+            return "Anonymous Player";
+        }
+        String name = players.get(0).getDisplayName();
+        return name == null || name.isBlank() ? "Anonymous Player" : name;
+    }
 }

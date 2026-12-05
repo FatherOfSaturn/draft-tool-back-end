@@ -21,7 +21,9 @@ import org.magic.lobbyService.api.LeaveLobbyRequest;
 import org.magic.lobbyService.api.Lobby;
 import org.magic.lobbyService.api.LobbyPlayer;
 import org.magic.lobbyService.api.LobbyStatus;
+import org.magic.lobbyService.api.LobbySummary;
 import org.magic.lobbyService.api.StartGameRequest;
+import org.magic.lobbyService.ws.LobbyDirectoryHub;
 import org.magic.lobbyService.ws.LobbyEventHub;
 
 import io.quarkus.scheduler.Scheduled;
@@ -46,17 +48,22 @@ public class LobbyService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    private static final String ANONYMOUS_PLAYER = "Anonymous Player";
+
     private final LobbyDbHandler dbHandler;
     private final Instance<DraftTypeHandler> draftTypeHandlers;
     private final LobbyEventHub eventHub;
+    private final LobbyDirectoryHub directoryHub;
     private final LobbyCleanupSettings cleanupSettings;
 
     @Inject
     public LobbyService(final LobbyDbHandler dbHandler, final Instance<DraftTypeHandler> draftTypeHandlers,
-                        final LobbyEventHub eventHub, final LobbyCleanupSettings cleanupSettings) {
+                        final LobbyEventHub eventHub, final LobbyDirectoryHub directoryHub,
+                        final LobbyCleanupSettings cleanupSettings) {
         this.dbHandler = dbHandler;
         this.draftTypeHandlers = draftTypeHandlers;
         this.eventHub = eventHub;
+        this.directoryHub = directoryHub;
         this.cleanupSettings = cleanupSettings;
     }
 
@@ -72,22 +79,37 @@ public class LobbyService {
         final DraftTypeHandler handler;
         final int minPlayers;
         final int maxPlayers;
+        final PasskeyHasher.HashedPasskey hashedPasskey;
         try {
             handler = findHandler(request.draftType());
             minPlayers = request.minPlayers() != null ? request.minPlayers() : handler.defaultMinPlayers();
             maxPlayers = request.maxPlayers() != null ? request.maxPlayers() : handler.defaultMaxPlayers();
+            if (request.privateLobby()) {
+                String passkey = trimToNull(request.passkey());
+                if (passkey == null) {
+                    throw new IllegalStateException("passkey is required for a private lobby");
+                }
+                hashedPasskey = PasskeyHasher.hash(passkey);
+            } else {
+                hashedPasskey = null;
+            }
         } catch (IllegalStateException e) {
             return Uni.createFrom().failure(e);
         }
 
         final String playerToken = UUID.randomUUID().toString();
         final Instant now = Instant.now();
+        final String suppliedHostAccountID = trimToNull(request.hostAccountID());
+        final String hostAccountID = suppliedHostAccountID != null
+                ? suppliedHostAccountID
+                : GuestIdentity.id(playerToken);
+        final String hostDisplayName = defaultDisplayName(request.hostDisplayName());
 
         return generateUniqueCode(0)
                 .map(code -> {
                     LobbyPlayer host = new LobbyPlayer(
-                            request.hostAccountID(),
-                            request.hostDisplayName(),
+                            suppliedHostAccountID,
+                            hostDisplayName,
                             0,
                             playerToken,
                             now
@@ -97,21 +119,25 @@ public class LobbyService {
                             code,
                             request.draftType(),
                             request.config(),
-                            request.hostAccountID(),
+                            hostAccountID,
                             new ArrayList<>(List.of(host)),
                             minPlayers,
                             maxPlayers,
                             null,
                             LobbyStatus.WAITING,
                             now,
-                            now
+                            now,
+                            hostDisplayName,
+                            request.privateLobby(),
+                            hashedPasskey == null ? null : hashedPasskey.hash(),
+                            hashedPasskey == null ? null : hashedPasskey.salt()
                     );
                 })
                 .chain(lobby -> dbHandler.insertLobby(lobby)
                         .invoke(ignored -> {
-                            LOGGER.info("Created lobby {} for draft type {}",
-                                    lobby.getLobbyCode(), request.draftType());
-                            eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                            LOGGER.info("Created lobby {} for draft type {} (private={})",
+                                    lobby.getLobbyCode(), request.draftType(), lobby.isPrivateLobby());
+                            broadcastLobbyUpdated(lobby);
                         })
                         .replaceWith(new JoinLobbyResponse(lobby, playerToken)));
     }
@@ -135,6 +161,11 @@ public class LobbyService {
 
                     if (lobby.getStatus() != LobbyStatus.WAITING) {
                         throw new IllegalStateException("Lobby " + lobbyCode + " is no longer accepting players");
+                    }
+
+                    if (lobby.isPrivateLobby() && !PasskeyHasher.matches(
+                            request.passkey(), lobby.getPasskeySalt(), lobby.getPasskeyHash())) {
+                        throw new SecurityException("Invalid passkey for private lobby");
                     }
 
                     if (request.accountID() != null) {
@@ -176,7 +207,7 @@ public class LobbyService {
                             .invoke(ignored -> {
                                 LOGGER.info("Player {} joined lobby {} at slot {}",
                                         displayName, lobbyCode, slotIndex);
-                                eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                                broadcastLobbyUpdated(lobby);
                             })
                             .replaceWith(new JoinLobbyResponse(lobby, playerToken));
                 });
@@ -184,11 +215,12 @@ public class LobbyService {
 
     /**
      * Removes a player from a waiting lobby. If the leaving player was the host,
-     * a new host is assigned to the player with the lowest slot index.
+     * the entire lobby is deleted. Hosts are never reassigned: a lobby without
+     * its creator is not allowed to keep running under a different owner.
      *
      * @param lobbyCode the lobby to leave
      * @param request   identifies the leaving player
-     * @return the updated lobby
+     * @return the lobby state, or the deleted lobby when the host left
      */
     public Uni<Lobby> leaveLobby(final String lobbyCode, final LeaveLobbyRequest request) {
         return dbHandler.findByCode(lobbyCode)
@@ -198,27 +230,18 @@ public class LobbyService {
                     }
 
                     LobbyPlayer player = findPlayerByToken(lobby, request.playerToken());
-
+                    boolean hostLeft = isHost(lobby, player);
                     lobby.getPlayers().remove(player);
 
-                    boolean hostLeft = player.getAccountID() != null
-                            && player.getAccountID().equals(lobby.getHostAccountID());
-
-                    if (lobby.getPlayers().isEmpty()) {
+                    if (hostLeft || lobby.getPlayers().isEmpty()) {
                         return dbHandler.deleteLobby(lobbyCode)
                                 .invoke(ignored -> {
-                                    LOGGER.info("Deleted lobby {} (no players remaining)", lobbyCode);
-                                    eventHub.broadcastClosed(lobbyCode, "Lobby closed");
+                                    LOGGER.info("Deleted lobby {} ({})", lobbyCode,
+                                            hostLeft ? "host left" : "no players remaining");
+                                    closeLobby(lobby, hostLeft
+                                            ? "Lobby closed because the host left" : "Lobby closed");
                                 })
                                 .replaceWith(lobby);
-                    }
-
-                    if (hostLeft) {
-                        lobby.getPlayers().sort((a, b) -> Integer.compare(a.getSlotIndex(), b.getSlotIndex()));
-                        LobbyPlayer newHost = lobby.getPlayers().get(0);
-                        lobby.setHostAccountID(newHost.getAccountID());
-                        LOGGER.info("Reassigned host of lobby {} to player at slot {}",
-                                lobbyCode, newHost.getSlotIndex());
                     }
 
                     if (onlyHostRemains(lobby)) {
@@ -233,7 +256,7 @@ public class LobbyService {
                             .invoke(ignored -> {
                                 eventHub.disconnectPlayer(lobbyCode, request.playerToken(),
                                         "You left the lobby");
-                                eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                                broadcastLobbyUpdated(lobby);
                             })
                             .replaceWith(lobby);
                 });
@@ -287,10 +310,36 @@ public class LobbyService {
                                         target.getDisplayName(), lobbyCode);
                                 eventHub.disconnectPlayer(lobbyCode, target.getPlayerToken(),
                                         "You were removed from the lobby");
-                                eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                                broadcastLobbyUpdated(lobby);
                             })
                             .replaceWith(lobby);
                 });
+    }
+
+    /**
+     * Lists public summaries of waiting lobbies for the lobby browser. Results
+     * are newest first. Private lobbies are included and marked as private, but
+     * no passkey material is ever exposed.
+     *
+     * @param draftType     optional case-insensitive draft-type filter
+     * @param availableOnly when true, only lobbies with at least one vacant slot
+     * @param limit         maximum number of summaries to return
+     * @return matching lobby summaries
+     */
+    public Uni<List<LobbySummary>> listLobbies(final String draftType, final boolean availableOnly,
+                                               final int limit) {
+        return dbHandler.findLobbiesByStatus(LobbyStatus.WAITING)
+                .map(lobbies -> lobbies.stream()
+                        .filter(lobby -> draftType == null || draftType.isBlank()
+                                || lobby.getDraftType().equalsIgnoreCase(draftType.trim()))
+                        .filter(lobby -> !availableOnly
+                                || lobby.getPlayers() == null
+                                || lobby.getPlayers().size() < lobby.getMaxPlayers())
+                        .sorted(Comparator.comparing(Lobby::getCreatedAt,
+                                Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
+                        .limit(Math.max(0, limit))
+                        .map(LobbySummary::from)
+                        .toList());
     }
 
     /**
@@ -387,7 +436,7 @@ public class LobbyService {
                     return lobby;
                 })
                 .chain(started -> dbHandler.updateLobby(started)
-                        .invoke(ignored -> eventHub.broadcastUpdated(started, hostSlotIndex(started)))
+                        .invoke(ignored -> broadcastLobbyUpdated(started))
                         .replaceWith(started))
                 .invoke(started -> LOGGER.info("Lobby {} started game {}", lobbyCode, started.getGameID()))
                 .onFailure().call(t -> revertToWaiting(lobby))
@@ -400,16 +449,16 @@ public class LobbyService {
     private Uni<Void> revertToWaiting(final Lobby lobby) {
         lobby.setStatus(LobbyStatus.WAITING);
         return dbHandler.updateLobby(lobby)
-                .invoke(ignored -> eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby)));
+                .invoke(ignored -> broadcastLobbyUpdated(lobby));
     }
 
     /**
      * Periodic heartbeat that removes stale players from waiting lobbies.
      * A player is stale when their {@code lastPollAt} is older than
-     * {@code lobby.cleanup.stale-player-timeout}. If the host was among the
-     * stale players, a new host is assigned. Empty lobbies are deleted
-     * immediately. Lobbies where the host has been alone for longer than
-     * {@code lobby.cleanup.host-alone-timeout} are auto-deleted.
+     * {@code lobby.cleanup.stale-player-timeout}. If the host is stale, the
+     * entire lobby is deleted; hosts are never reassigned. Empty lobbies are
+     * deleted immediately. Lobbies where the host has been alone for longer
+     * than {@code lobby.cleanup.host-alone-timeout} are auto-deleted.
      */
     @Scheduled(every = "PT15S")
     Uni<Void> heartbeatCleanup() {
@@ -435,6 +484,15 @@ public class LobbyService {
 
         boolean hostRemoved = hostBefore.map(toRemove::contains).orElse(false);
 
+        if (hostRemoved || hostBefore.isEmpty()) {
+            return dbHandler.deleteLobby(lobby.getLobbyCode())
+                    .invoke(ignored -> {
+                        LOGGER.info("Heartbeat: deleted lobby {} (host missing)", lobby.getLobbyCode());
+                        closeLobby(lobby, "Lobby closed after host inactivity");
+                    })
+                    .chain(() -> cleanupLobby(lobbies, index + 1, staleCutoff, aloneCutoff));
+        }
+
         if (!toRemove.isEmpty()) {
             LOGGER.info("Heartbeat: removing {} stale player(s) from lobby {}",
                     toRemove.size(), lobby.getLobbyCode());
@@ -445,19 +503,9 @@ public class LobbyService {
             return dbHandler.deleteLobby(lobby.getLobbyCode())
                     .invoke(ignored -> {
                         LOGGER.info("Heartbeat: deleted empty lobby {}", lobby.getLobbyCode());
-                        eventHub.broadcastClosed(lobby.getLobbyCode(), "Lobby closed after inactivity");
+                        closeLobby(lobby, "Lobby closed after inactivity");
                     })
                     .chain(() -> cleanupLobby(lobbies, index + 1, staleCutoff, aloneCutoff));
-        }
-
-        if (hostRemoved) {
-            lobby.getPlayers().sort((a, b) -> Integer.compare(a.getSlotIndex(), b.getSlotIndex()));
-            LobbyPlayer newHost = lobby.getPlayers().get(0);
-            lobby.setHostAccountID(newHost.getAccountID() != null
-                    ? newHost.getAccountID() : GuestIdentity.id(newHost.getPlayerToken()));
-            lobby.setHostAloneSince(null);
-            LOGGER.info("Heartbeat: reassigned host of lobby {} to slot {}",
-                    lobby.getLobbyCode(), newHost.getSlotIndex());
         }
 
         boolean hostAloneChanged = false;
@@ -472,14 +520,13 @@ public class LobbyService {
                         .invoke(ignored -> {
                             LOGGER.info("Heartbeat: deleted lobby {} (host alone too long)",
                                     lobby.getLobbyCode());
-                            eventHub.broadcastClosed(lobby.getLobbyCode(),
-                                    "Lobby closed after inactivity");
+                            closeLobby(lobby, "Lobby closed after inactivity");
                         })
                         .chain(() -> cleanupLobby(lobbies, index + 1, staleCutoff, aloneCutoff));
             }
         } else if (lobby.getHostAloneSince() != null) {
-            // Another player is present again (or the host is gone), so the
-            // host-alone clock is no longer meaningful.
+            // Another player is present again, so the host-alone clock is no
+            // longer meaningful.
             lobby.setHostAloneSince(null);
             hostAloneChanged = true;
         }
@@ -490,7 +537,7 @@ public class LobbyService {
                             toRemove.forEach(player -> eventHub.disconnectPlayer(
                                     lobby.getLobbyCode(), player.getPlayerToken(),
                                     "Removed from lobby after inactivity"));
-                            eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+                            broadcastLobbyUpdated(lobby);
                         })
                 : Uni.createFrom().voidItem();
         return write.chain(() -> cleanupLobby(lobbies, index + 1, staleCutoff, aloneCutoff));
@@ -518,7 +565,7 @@ public class LobbyService {
                 .invoke(ignored -> {
                     LOGGER.info("Max-lifetime cleanup: deleted lobby {} (created at {})",
                             lobby.getLobbyCode(), lobby.getCreatedAt());
-                    eventHub.broadcastClosed(lobby.getLobbyCode(), "Lobby expired");
+                    closeLobby(lobby, "Lobby expired");
                 })
                 .chain(() -> deleteExpiredLobbies(lobbies, index + 1));
     }
@@ -548,6 +595,36 @@ public class LobbyService {
                 .filter(handler -> handler.draftType().equalsIgnoreCase(draftType))
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("Unsupported draft type: " + draftType));
+    }
+
+    private void broadcastLobbyUpdated(final Lobby lobby) {
+        if (lobby == null) {
+            return;
+        }
+        eventHub.broadcastUpdated(lobby, hostSlotIndex(lobby));
+        if (lobby.getStatus() == LobbyStatus.WAITING) {
+            directoryHub.upsert(lobby);
+        } else {
+            directoryHub.removed(lobby.getLobbyCode());
+        }
+    }
+
+    private void closeLobby(final Lobby lobby, final String message) {
+        eventHub.broadcastClosed(lobby.getLobbyCode(), message);
+        directoryHub.removed(lobby.getLobbyCode());
+    }
+
+    private static String trimToNull(final String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String defaultDisplayName(final String value) {
+        String trimmed = trimToNull(value);
+        return trimmed != null ? trimmed : ANONYMOUS_PLAYER;
     }
 
     private static int findNextSlotIndex(final List<LobbyPlayer> players) {
