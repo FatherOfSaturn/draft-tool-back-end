@@ -315,6 +315,32 @@ Coverage reports are generated at `build/reports/jacoco/test/html/index.html`.
 # Docker build
 docker build -f src/main/docker/Dockerfile.jvm -t pyramid-draft-backend .
 ```
+
+## Runtime configuration (CORS and WebSocket origins)
+
+Both the REST CORS allowlist and the lobby WebSocket Origin allowlist can be set
+per container, with no rebuild:
+
+```bash
+docker run -d -p 8080:8080 \
+  -e QUARKUS_PROFILE=prod \
+  -e MONGO_CONNECTION="$MONGO_CONNECTION" \
+  -e APP_JWT_SECRET="$APP_JWT_SECRET" \
+  -e CORS_ORIGINS="https://app.example.com,https://staging.example.com" \
+  -e LOBBY_WS_ALLOWED_ORIGINS="https://app.example.com,https://staging.example.com" \
+  pyramid-draft-backend
+```
+
+| Variable | Purpose | Default when unset |
+|----------|---------|--------------------|
+| `CORS_ORIGINS` | Comma-separated origins for REST CORS | `prod`: `https://pyramiddraft.xyz,https://dev.pyramiddraft.xyz`; `dev`: none |
+| `LOBBY_WS_ALLOWED_ORIGINS` | Comma-separated origins for lobby `/ws/lobby/{code}` and `/ws/lobbies` | `prod`: none (same-origin only); `dev`: localhost ports 3000/5173/5180 |
+
+Quarkus' own `QUARKUS_HTTP_CORS_ORIGINS` also works and takes precedence over
+`CORS_ORIGINS`. Origins must include the scheme and port, and must match what the
+browser sends exactly (e.g. `https://app.example.com`, not `app.example.com`).
+Setting an empty value disables cross-origin access for that mechanism.
+
 # BUGS
 1. Multiface card data is strange, Meld structure different from Day/Night, not sure about other flips. Will need something to get image URL's in a good structure in the base Object.
 
