@@ -11,6 +11,38 @@ and closure.
   `/ws/lobbies` pushes the same directory without polling.
 - Create/join gained optional private-lobby and passkey fields. Leaving as the
   host now deletes the lobby instead of transferring host ownership.
+- Lobby summaries include `cubeID` and `cubeName`, and create requests are
+  validated against the resolved cube before a lobby is stored.
+
+---
+
+## 0. Cube metadata
+
+Look up the cube name and mainboard card count before creating a lobby:
+
+```http
+GET /cube/{cubeID}
+```
+
+```json
+{
+  "cubeID": "my-cube",
+  "cubeName": "My Cube",
+  "cardCount": 360
+}
+```
+
+| Status | Meaning |
+|---|---|
+| `200` | Cube found |
+| `400` | Invalid cube ID format |
+| `404` | Cube not found |
+| `502` | CubeCobra unavailable or returned an invalid response |
+| `429` | Too many cube lookups from this client |
+
+The endpoint is rate-limited because it proxies CubeCobra. Creation resolves the
+same cube, so a client that already looked it up can still receive a create-time
+validation error if the cube changed or the chosen settings do not fit.
 
 ---
 
@@ -145,7 +177,7 @@ Sent once after connecting.
   "lobby": {
     "lobbyCode": "ABCD1234",
     "draftType": "pyramid",
-    "config": { "cubeID": "my-cube" },
+    "config": { "cubeID": "my-cube", "cubeName": "My Cube" },
     "hostAccountID": "acct-1",
     "creatorDisplayName": "Alice",
     "players": [
@@ -293,6 +325,8 @@ and `limit` is capped at 100.
   {
     "lobbyCode": "ABCD1234",
     "draftType": "burn",
+    "cubeID": "my-cube",
+    "cubeName": "My Cube",
     "creatorDisplayName": "Alice",
     "privateLobby": true,
     "currentPlayers": 3,
@@ -306,7 +340,8 @@ and `limit` is capped at 100.
 ```
 
 `createdAt` is the only time field. Clients should derive lobby age locally and
-avoid polling solely to refresh it.
+avoid polling solely to refresh it. Directory reads never call CubeCobra;
+`cubeName` is the value persisted when the lobby was created.
 
 ### Private lobbies
 
@@ -315,7 +350,7 @@ Create a private lobby by adding `privateLobby` and `passkey`:
 ```json
 {
   "draftType": "pyramid",
-  "config": { "cubeID": "my-cube" },
+  "config": { "cubeID": "my-cube", "cubeName": "My Cube" },
   "hostDisplayName": "Alice",
   "privateLobby": true,
   "passkey": "friends-only"
@@ -337,6 +372,23 @@ Join with the passkey:
 
 A missing or incorrect passkey returns `403`. The passkey is not required for
 `GET /lobby/{lobbyCode}` or for connecting to the per-lobby WebSocket.
+
+### Create-time validation
+
+`POST /lobby` resolves the cube before persisting the lobby. If the cube is
+missing or the setup does not fit its mainboard, the request returns `400`.
+
+Validation uses the effective `minPlayers`/`maxPlayers` values:
+
+| Draft type | Rules |
+|---|---|
+| `pyramid` | Exactly 2 players; 0–10 double-draft picks; cube must fit the supported pyramid pack plan |
+| `classic` | 4–12 players; `cardsPerPack` 1–25 and at least `maxPlayers`; `packsPerPlayer` 1–30; `maxPlayers × packsPerPlayer × cardsPerPack <= cardCount` |
+| `burn` | 2–12 players; `cardsPerPack` 1–25; `packsPerPlayer` 1–30; draft+burn quota between 1 and `cardsPerPack`; valid `remainderPolicy`; `maxPlayers × packsPerPlayer × cardsPerPack <= cardCount` |
+
+`config.cubeName` is optional. If it is absent or blank, the backend stores the
+name returned by the cube lookup. Supplied names are trimmed. Older lobbies with
+no stored name return `cubeName: null`; clients should fall back to `cubeID`.
 
 ### Public directory WebSocket
 

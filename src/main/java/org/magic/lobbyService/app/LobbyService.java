@@ -4,6 +4,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,6 +13,7 @@ import java.util.UUID;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.magic.common.cube.CubeInfoService;
 import org.magic.common.util.GuestIdentity;
 import org.magic.lobbyService.api.CreateLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyRequest;
@@ -31,6 +33,7 @@ import io.smallrye.mutiny.Uni;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.NotFoundException;
 
 /**
  * Service layer for lobby management. Handles creation, joining, leaving,
@@ -55,16 +58,18 @@ public class LobbyService {
     private final LobbyEventHub eventHub;
     private final LobbyDirectoryHub directoryHub;
     private final LobbyCleanupSettings cleanupSettings;
+    private final CubeInfoService cubeInfoService;
 
     @Inject
     public LobbyService(final LobbyDbHandler dbHandler, final Instance<DraftTypeHandler> draftTypeHandlers,
                         final LobbyEventHub eventHub, final LobbyDirectoryHub directoryHub,
-                        final LobbyCleanupSettings cleanupSettings) {
+                        final LobbyCleanupSettings cleanupSettings, final CubeInfoService cubeInfoService) {
         this.dbHandler = dbHandler;
         this.draftTypeHandlers = draftTypeHandlers;
         this.eventHub = eventHub;
         this.directoryHub = directoryHub;
         this.cleanupSettings = cleanupSettings;
+        this.cubeInfoService = cubeInfoService;
     }
 
     /**
@@ -79,22 +84,27 @@ public class LobbyService {
         final DraftTypeHandler handler;
         final int minPlayers;
         final int maxPlayers;
+        final String cubeID;
         final PasskeyHasher.HashedPasskey hashedPasskey;
         try {
             handler = findHandler(request.draftType());
             minPlayers = request.minPlayers() != null ? request.minPlayers() : handler.defaultMinPlayers();
             maxPlayers = request.maxPlayers() != null ? request.maxPlayers() : handler.defaultMaxPlayers();
+            validatePlayerBounds(handler, minPlayers, maxPlayers);
+            cubeID = requireCubeID(request.config());
             if (request.privateLobby()) {
                 String passkey = trimToNull(request.passkey());
                 if (passkey == null) {
-                    throw new IllegalStateException("passkey is required for a private lobby");
+                    throw new LobbyValidationException("passkey is required for a private lobby");
                 }
                 hashedPasskey = PasskeyHasher.hash(passkey);
             } else {
                 hashedPasskey = null;
             }
-        } catch (IllegalStateException e) {
+        } catch (LobbyValidationException e) {
             return Uni.createFrom().failure(e);
+        } catch (IllegalStateException e) {
+            return Uni.createFrom().failure(new LobbyValidationException(e.getMessage()));
         }
 
         final String playerToken = UUID.randomUUID().toString();
@@ -105,41 +115,84 @@ public class LobbyService {
                 : GuestIdentity.id(playerToken);
         final String hostDisplayName = defaultDisplayName(request.hostDisplayName());
 
-        return generateUniqueCode(0)
-                .map(code -> {
-                    LobbyPlayer host = new LobbyPlayer(
-                            suppliedHostAccountID,
-                            hostDisplayName,
-                            0,
-                            playerToken,
-                            now
-                    );
+        return cubeInfoService.getCubeInfo(cubeID)
+                .onFailure(NotFoundException.class)
+                .transform(t -> new LobbyValidationException(t.getMessage()))
+                .chain(cubeInfo -> {
+                    try {
+                        handler.validateLobbyConfig(minPlayers, maxPlayers, request.config(),
+                                cubeInfo.cardCount());
+                    } catch (LobbyValidationException e) {
+                        return Uni.createFrom().failure(e);
+                    }
 
-                    return new Lobby(
-                            code,
-                            request.draftType(),
-                            request.config(),
-                            hostAccountID,
-                            new ArrayList<>(List.of(host)),
-                            minPlayers,
-                            maxPlayers,
-                            null,
-                            LobbyStatus.WAITING,
-                            now,
-                            now,
-                            hostDisplayName,
-                            request.privateLobby(),
-                            hashedPasskey == null ? null : hashedPasskey.hash(),
-                            hashedPasskey == null ? null : hashedPasskey.salt()
-                    );
-                })
-                .chain(lobby -> dbHandler.insertLobby(lobby)
-                        .invoke(ignored -> {
-                            LOGGER.info("Created lobby {} for draft type {} (private={})",
-                                    lobby.getLobbyCode(), request.draftType(), lobby.isPrivateLobby());
-                            broadcastLobbyUpdated(lobby);
-                        })
-                        .replaceWith(new JoinLobbyResponse(lobby, playerToken)));
+                    Map<String, Object> config = new LinkedHashMap<>(request.config());
+                    String suppliedCubeName = trimToNull(stringValue(config.get("cubeName")));
+                    config.put("cubeName", suppliedCubeName != null ? suppliedCubeName : cubeInfo.cubeName());
+
+                    return generateUniqueCode(0)
+                            .map(code -> {
+                                LobbyPlayer host = new LobbyPlayer(
+                                        suppliedHostAccountID,
+                                        hostDisplayName,
+                                        0,
+                                        playerToken,
+                                        now
+                                );
+
+                                return new Lobby(
+                                        code,
+                                        request.draftType(),
+                                        config,
+                                        hostAccountID,
+                                        new ArrayList<>(List.of(host)),
+                                        minPlayers,
+                                        maxPlayers,
+                                        null,
+                                        LobbyStatus.WAITING,
+                                        now,
+                                        now,
+                                        hostDisplayName,
+                                        request.privateLobby(),
+                                        hashedPasskey == null ? null : hashedPasskey.hash(),
+                                        hashedPasskey == null ? null : hashedPasskey.salt()
+                                );
+                            })
+                            .chain(lobby -> dbHandler.insertLobby(lobby)
+                                    .invoke(ignored -> {
+                                        LOGGER.info("Created lobby {} for draft type {} (private={})",
+                                                lobby.getLobbyCode(), request.draftType(), lobby.isPrivateLobby());
+                                        broadcastLobbyUpdated(lobby);
+                                    })
+                                    .replaceWith(new JoinLobbyResponse(lobby, playerToken)));
+                });
+    }
+
+    private static void validatePlayerBounds(final DraftTypeHandler handler, final int minPlayers,
+                                             final int maxPlayers) {
+        if (minPlayers > maxPlayers) {
+            throw new LobbyValidationException("minPlayers must be less than or equal to maxPlayers");
+        }
+        if (minPlayers < handler.defaultMinPlayers() || maxPlayers > handler.defaultMaxPlayers()) {
+            throw new LobbyValidationException(handler.draftType() + " draft supports between "
+                    + handler.defaultMinPlayers() + " and " + handler.defaultMaxPlayers()
+                    + " player slots");
+        }
+    }
+
+    private static String requireCubeID(final Map<String, Object> config) {
+        String cubeID = trimToNull(stringValue(config.get("cubeID")));
+        if (cubeID == null) {
+            throw new LobbyValidationException("cubeID is required in lobby config");
+        }
+        if (!CUBE_ID_PATTERN.matcher(cubeID).matches()) {
+            throw new LobbyValidationException("cubeID in lobby config is invalid");
+        }
+        return cubeID;
+    }
+
+    private static String stringValue(final Object value) {
+        return value instanceof String text ? text : null;
     }
 
     /**

@@ -17,6 +17,7 @@ import org.magic.common.game.GameState;
 import org.magic.common.game.DraftDirection;
 import org.magic.classicDraft.app.GameCoordination.ClassicGameCoordinationWorker;
 import org.magic.lobbyService.api.LobbyPlayer;
+import org.magic.lobbyService.app.LobbyValidationException;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -82,5 +83,30 @@ class ClassicDraftTypeHandlerTest {
         assertEquals(12, info.numberOfPacks());
         assertEquals("P1", info.players().get(0).playerName());
         assertEquals("acc-2", info.players().get(1).accountID());
+    }
+
+    @Test
+    void acceptsConfigThatFitsTheCube() {
+        ClassicDraftTypeHandler handler = new ClassicDraftTypeHandler(gameWorker);
+
+        handler.validateLobbyConfig(4, 8, Map.of("cardsPerPack", 15, "packsPerPlayer", 3), 360);
+    }
+
+    @Test
+    void rejectsConfigThatExceedsTheCube() {
+        ClassicDraftTypeHandler handler = new ClassicDraftTypeHandler(gameWorker);
+
+        assertThrows(LobbyValidationException.class,
+                () -> handler.validateLobbyConfig(4, 12,
+                        Map.of("cardsPerPack", 15, "packsPerPlayer", 3), 360));
+    }
+
+    @Test
+    void rejectsPackSmallerThanMaximumPlayerCount() {
+        ClassicDraftTypeHandler handler = new ClassicDraftTypeHandler(gameWorker);
+
+        assertThrows(LobbyValidationException.class,
+                () -> handler.validateLobbyConfig(4, 12,
+                        Map.of("cardsPerPack", 8, "packsPerPlayer", 1), 360));
     }
 }

@@ -4,6 +4,8 @@ import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -17,13 +19,17 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.magic.common.cube.CubeDownloader;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
+import io.quarkus.test.InjectMock;
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
+import io.smallrye.mutiny.Uni;
 
 /**
  * End-to-end tests for the lobby WebSocket: ticket auth, snapshot, pushed
@@ -35,8 +41,17 @@ class LobbyWebSocketIT {
 
     private static final Duration WAIT = Duration.ofSeconds(10);
 
+    @InjectMock
+    CubeDownloader cubeDownloader;
+
     @TestHTTPResource
     URI baseUri;
+
+    @BeforeEach
+    void stubCube() {
+        when(cubeDownloader.getCubeForCubeID(anyString()))
+                .thenReturn(Uni.createFrom().item(It.cube("ZachCube.json")));
+    }
 
     private record LobbyCtx(String code, String hostToken) {
     }
@@ -135,7 +150,7 @@ class LobbyWebSocketIT {
                         "hostAccountID": "acct-ws-host",
                         "hostDisplayName": "Host",
                         "minPlayers": 2,
-                        "maxPlayers": 4
+                        "maxPlayers": 2
                       }""")
                 .when().post("/lobby")
                 .then()

@@ -21,6 +21,7 @@ import org.magic.lobbyService.api.LobbyStatus;
 import org.magic.lobbyService.api.LobbySummary;
 import org.magic.lobbyService.api.StartGameRequest;
 import org.magic.lobbyService.app.LobbyService;
+import org.magic.lobbyService.app.LobbyValidationException;
 import org.magic.lobbyService.ws.LobbyWsTicketService;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -93,7 +94,7 @@ class LobbyResourceTest {
     void shouldMapPrivateLobbyMissingPasskeyTo400() {
         when(lobbyService.createLobby(any()))
                 .thenReturn(Uni.createFrom().failure(
-                        new IllegalStateException("passkey is required for a private lobby")));
+                        new LobbyValidationException("passkey is required for a private lobby")));
 
         WebApplicationException ex = assertThrows(WebApplicationException.class,
                 () -> resource.createLobby(new CreateLobbyRequest(
@@ -105,7 +106,7 @@ class LobbyResourceTest {
 
     @Test
     void shouldReturnLobbySummaries() {
-        LobbySummary summary = new LobbySummary("ABC12", "pyramid", "Host", false,
+        LobbySummary summary = new LobbySummary("ABC12", "pyramid", "cube-1", "Test Cube", "Host", false,
                 1, 2, 4, 3, LobbyStatus.WAITING, Instant.now());
         when(lobbyService.listLobbies(eq("pyramid"), eq(true), eq(25)))
                 .thenReturn(Uni.createFrom().item(List.of(summary)));

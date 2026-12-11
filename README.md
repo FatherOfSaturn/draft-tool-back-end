@@ -27,6 +27,26 @@ The full frontend contract (schemas, turn rules, error codes, examples) is in
 [`docs/burn-draft-api.md`](docs/burn-draft-api.md); a live OpenAPI document is
 served at `/q/openapi` (Swagger UI at `/q/swagger-ui`).
 
+Cube metadata can be looked up without downloading the full cube:
+
+```http
+GET /cube/{cubeID}
+```
+
+```json
+{
+  "cubeID": "my-cube",
+  "cubeName": "My Cube",
+  "cardCount": 360
+}
+```
+
+Creation of a lobby resolves the cube, validates the player slots and pack
+settings against its mainboard card count, and fills `config.cubeName` from the
+cube when the request does not supply one. Classic and burn drafts require
+`maxPlayers × packsPerPlayer × cardsPerPack <= cardCount`; pyramid drafts require
+exactly two players and a cube that fits the supported pyramid pack plan.
+
 Aggregate stats are available at `GET /stats/drafts/{pyramid|classic|burn}`:
 
 ```json
@@ -54,9 +74,9 @@ sweep that removes any lobby older than one hour by default.
 The lobby browser uses `GET /lobby` and the public `/ws/lobbies` directory
 socket. Lobbies can be public or private; private lobbies require a passkey to
 join and store only a salted hash. The directory lists the creator's display
-name, draft type, player counts, and `createdAt`; clients derive lobby age
-locally. Hosts are never reassigned: when the host leaves, or is removed as
-stale, the lobby is deleted and its sockets are closed.
+name, draft type, cube ID/name, player counts, and `createdAt`; clients derive
+lobby age locally. Hosts are never reassigned: when the host leaves, or is
+removed as stale, the lobby is deleted and its sockets are closed.
 
 A turn is submitted as `POST /burn-game/{gameID}/draft` with
 `{ "draftCardIds": [...], "burnCardIds": [...] }` and the `X-Player-Token`
@@ -94,6 +114,9 @@ frontend work. The detailed wire contract is in
   `privateLobby`. Passkey fields are never returned. For the host, prefer
   `hostSlotIndex` from realtime events over `hostAccountID`, which may be a guest
   marker.
+- `config.cubeName` is optional. When omitted or blank, the backend fills it
+  from `GET /cube/{cubeID}`. The request returns `400` if the cube is missing or
+  the player/pack settings do not fit it.
 
 ### Lobby browser
 
@@ -102,8 +125,11 @@ frontend work. The detailed wire contract is in
 - Use `GET /lobby?draftType=pyramid&availableOnly=true&limit=50` for optional
   filters. Results contain only `WAITING` lobbies, newest first, with a maximum
   limit of 100.
-- Render `creatorDisplayName`, `draftType`, `currentPlayers`/`maxPlayers`,
-  `vacantSlots`, `privateLobby`, and `createdAt`.
+- The dev profile allows `http://localhost:5180` and `http://127.0.0.1:5180`
+  for both lobby WebSockets and REST CORS.
+- Render `creatorDisplayName`, `draftType`, `cubeName` (falling back to
+  `cubeID`), `currentPlayers`/`maxPlayers`, `vacantSlots`, `privateLobby`, and
+  `createdAt`.
 - Calculate lobby age locally from `createdAt` and refresh it with a client-side
   timer. Do not poll or expect server events solely to update age.
 - Keep private lobbies visible in the list and show a private badge.

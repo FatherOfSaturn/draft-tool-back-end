@@ -48,43 +48,13 @@ public class PackCreator {
                                             final PlayerCreationInfo player2,
                                             final int numberOfDoubleDraftPicksPerPlayer) {
         int cubeSize = cube.getCards().getMainboard().size();
+        PyramidPackPlan plan = PyramidPackPlan.forCubeSize(cubeSize);
+        LOGGER.info("Pyramid cube size {} detected: {}", cubeSize, cube.getName());
 
-        int packsOf3;
-        int packsOf7;
-        int packsOf9;
-        int packsOf11;
-
-        if (cubeSize > 540) {
-            LOGGER.info("XL Cube size detected: {}", cube.getName());
-            packsOf3 = 8;
-            packsOf7 = 8;
-            packsOf9 = 8;
-            packsOf11 = 8;
-        }
-        else if (cubeSize <= 540 && cubeSize > 490) {
-            LOGGER.info("Large Cube size detected: {}", cube.getName());
-            packsOf3 = 8;
-            packsOf7 = 8;
-            packsOf9 = 8;
-            packsOf11 = 8;
-        }
-        else if (cubeSize <= 490 && cubeSize > 410) {
-            LOGGER.info("Medium Cube size detected: {}", cube.getName());
-            packsOf3 = 6;
-            packsOf7 = 4;
-            packsOf9 = 8;
-            packsOf11 = 8;
-        }
-        else if (cubeSize <= 410 && cubeSize > 328) {
-            LOGGER.info("Small Cube size detected: {}", cube.getName());
-            packsOf3 = 4;
-            packsOf7 = 4;
-            packsOf9 = 4;
-            packsOf11 = 8;
-        }
-        else {
-            throw new IllegalArgumentException("Number of cards in cube is outside supported range");
-        }
+        int packsOf3 = plan.packsOf3();
+        int packsOf7 = plan.packsOf7();
+        int packsOf9 = plan.packsOf9();
+        int packsOf11 = plan.packsOf11();
 
         cube.getCards().shuffleMainboard();
         

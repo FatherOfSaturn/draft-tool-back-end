@@ -68,7 +68,12 @@ final class StubExternalApis {
                     respond(exchange, 200, fixture("ScryfallLightningBolt.json"));
                 }
             } else if (path.startsWith(CUBECOBRA_PREFIX + "/cube/api/cubeJSON/")) {
-                respond(exchange, 200, fixture("ZachCube.json"));
+                String id = path.substring((CUBECOBRA_PREFIX + "/cube/api/cubeJSON/").length());
+                if ("missing-cube".equals(id)) {
+                    respond(exchange, 404, "{\"error\":\"Not found\"}");
+                } else {
+                    respond(exchange, 200, fixture("ZachCube.json"));
+                }
             } else if (path.startsWith(CUBECOBRA_PREFIX + "/cubes")) {
                 respond(exchange, 200, "[" + fixture("ZachCube.json") + "]");
             } else {

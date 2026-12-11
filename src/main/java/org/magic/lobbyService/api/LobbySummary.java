@@ -13,6 +13,8 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
  *
  * @param lobbyCode          the lobby join code
  * @param draftType          the draft format
+ * @param cubeID             the CubeCobra cube identifier, or {@code null} when absent
+ * @param cubeName           the cube's display name, or {@code null} for older lobbies
  * @param creatorDisplayName display name captured when the lobby was created
  * @param privateLobby       whether joining requires a passkey
  * @param currentPlayers     number of players currently in the lobby
@@ -22,11 +24,13 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
  * @param status             lobby status; the directory only lists WAITING lobbies
  * @param createdAt          creation timestamp; clients derive lobby age from this
  */
-@JsonPropertyOrder({ "lobbyCode", "draftType", "creatorDisplayName", "privateLobby", "currentPlayers",
-                     "minPlayers", "maxPlayers", "vacantSlots", "status", "createdAt" })
+@JsonPropertyOrder({ "lobbyCode", "draftType", "cubeID", "cubeName", "creatorDisplayName", "privateLobby",
+                     "currentPlayers", "minPlayers", "maxPlayers", "vacantSlots", "status", "createdAt" })
 public record LobbySummary(
         @JsonProperty("lobbyCode") String lobbyCode,
         @JsonProperty("draftType") String draftType,
+        @JsonProperty("cubeID") String cubeID,
+        @JsonProperty("cubeName") String cubeName,
         @JsonProperty("creatorDisplayName") String creatorDisplayName,
         @JsonProperty("privateLobby") boolean privateLobby,
         @JsonProperty("currentPlayers") int currentPlayers,
@@ -53,6 +57,8 @@ public record LobbySummary(
         return new LobbySummary(
                 lobby.getLobbyCode(),
                 lobby.getDraftType(),
+                configString(lobby, "cubeID"),
+                configString(lobby, "cubeName"),
                 creatorDisplayName,
                 lobby.isPrivateLobby(),
                 currentPlayers,
@@ -61,5 +67,17 @@ public record LobbySummary(
                 Math.max(0, lobby.getMaxPlayers() - currentPlayers),
                 lobby.getStatus(),
                 lobby.getCreatedAt());
+    }
+
+    private static String configString(final Lobby lobby, final String key) {
+        if (lobby.getConfig() == null) {
+            return null;
+        }
+        Object value = lobby.getConfig().get(key);
+        if (!(value instanceof String text)) {
+            return null;
+        }
+        String trimmed = text.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

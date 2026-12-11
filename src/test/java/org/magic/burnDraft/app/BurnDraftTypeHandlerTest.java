@@ -18,6 +18,7 @@ import org.magic.burnDraft.api.BurnGameInfo;
 import org.magic.burnDraft.api.BurnRemainderPolicy;
 import org.magic.burnDraft.app.GameCoordination.BurnGameCoordinationWorker;
 import org.magic.lobbyService.api.LobbyPlayer;
+import org.magic.lobbyService.app.LobbyValidationException;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -106,6 +107,35 @@ class BurnDraftTypeHandlerTest {
 
         assertThrows(IllegalStateException.class, () -> handler.startGame("cube-1", players,
                 Map.of("cubeID", "cube-1", "remainderPolicy", "not-a-policy")));
+    }
+
+    @Test
+    void acceptsConfigThatFitsTheCube() {
+        handler.validateLobbyConfig(2, 6, Map.of(
+                "cardsPerPack", 15,
+                "packsPerPlayer", 3,
+                "cardsDraftedPerPack", 1,
+                "cardsBurnedPerPack", 1), 360);
+    }
+
+    @Test
+    void rejectsConfigThatExceedsTheCube() {
+        assertThrows(LobbyValidationException.class,
+                () -> handler.validateLobbyConfig(2, 12, Map.of(
+                        "cardsPerPack", 15,
+                        "packsPerPlayer", 3,
+                        "cardsDraftedPerPack", 1,
+                        "cardsBurnedPerPack", 1), 360));
+    }
+
+    @Test
+    void rejectsDraftAndBurnQuotaAbovePackSize() {
+        assertThrows(LobbyValidationException.class,
+                () -> handler.validateLobbyConfig(2, 4, Map.of(
+                        "cardsPerPack", 5,
+                        "packsPerPlayer", 3,
+                        "cardsDraftedPerPack", 3,
+                        "cardsBurnedPerPack", 3), 360));
     }
 
     private BurnGameCreationInfo capturedCreationInfo() {

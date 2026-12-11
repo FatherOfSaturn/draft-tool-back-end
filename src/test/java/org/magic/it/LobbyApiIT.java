@@ -25,7 +25,7 @@ import io.smallrye.mutiny.Uni;
 /**
  * End-to-end integration test for the lobby REST API against a real MongoDB.
  * Locks the serialized JSON wire shapes and the lobby lifecycle, including
- * starting a real pyramid draft game from the lobby.
+ * starting a real draft game from the lobby.
  */
 @QuarkusTest
 @Tag("mongo")
@@ -48,8 +48,9 @@ class LobbyApiIT {
                 .contentType("application/json")
                 .body("""
                       {
-                        "draftType": "pyramid",
-                        "config": {"cubeID": "it-pyramid-cube", "numberOfDoubleDraftPicksPerPlayer": 0},
+                        "draftType": "burn",
+                        "config": {"cubeID": "it-burn-cube", "cardsPerPack": 15, "packsPerPlayer": 3,
+                                   "cardsDraftedPerPack": 1, "cardsBurnedPerPack": 1},
                         "hostAccountID": "acct-lobby-host",
                         "hostDisplayName": "Host",
                         "minPlayers": 2,
@@ -71,6 +72,9 @@ class LobbyApiIT {
         assertFalse(lobby.toString().contains("playerToken"), "lobby playerToken leaked");
         assertNotNull(response.get("playerToken").asText());
         assertEquals("WAITING", lobby.get("status").asText());
+        assertEquals("it-burn-cube", lobby.get("config").get("cubeID").asText());
+        assertEquals("WaWa's \"Best of\" Cube (Vintage+Power)",
+                lobby.get("config").get("cubeName").asText());
         assertEquals(2, lobby.get("minPlayers").asInt());
         assertEquals(3, lobby.get("maxPlayers").asInt());
         return new LobbyCtx(lobby.get("lobbyCode").asText(), response.get("playerToken").asText(), lobby);
@@ -162,7 +166,7 @@ class LobbyApiIT {
                 .extract().asString());
         assertEquals("STARTED", started.get("status").asText());
         assertFalse(started.get("gameID").asText().isBlank(), "started lobby must carry a gameID");
-        assertTrue(started.toString().contains("it-pyramid-cube"));
+        assertTrue(started.toString().contains("it-burn-cube"));
 
         // Starting again conflicts
         given()
@@ -188,7 +192,7 @@ class LobbyApiIT {
                         "privateLobby": true,
                         "passkey": "sesame",
                         "minPlayers": 2,
-                        "maxPlayers": 3
+                        "maxPlayers": 2
                       }""")
                 .when().post("/lobby")
                 .then()
@@ -216,12 +220,14 @@ class LobbyApiIT {
         }
         assertNotNull(summary, "created lobby missing from GET /lobby");
         It.assertFieldOrder(summary, List.of(
-                "lobbyCode", "draftType", "creatorDisplayName", "privateLobby", "currentPlayers",
-                "minPlayers", "maxPlayers", "vacantSlots", "status", "createdAt"));
+                "lobbyCode", "draftType", "cubeID", "cubeName", "creatorDisplayName", "privateLobby",
+                "currentPlayers", "minPlayers", "maxPlayers", "vacantSlots", "status", "createdAt"));
         assertEquals("Private Host", summary.get("creatorDisplayName").asText());
+        assertEquals("it-private-cube", summary.get("cubeID").asText());
+        assertEquals("WaWa's \"Best of\" Cube (Vintage+Power)", summary.get("cubeName").asText());
         assertTrue(summary.get("privateLobby").asBoolean());
         assertEquals(1, summary.get("currentPlayers").asInt());
-        assertEquals(2, summary.get("vacantSlots").asInt());
+        assertEquals(1, summary.get("vacantSlots").asInt());
 
         given()
                 .contentType("application/json")
@@ -255,6 +261,25 @@ class LobbyApiIT {
                         "hostDisplayName": "Host",
                         "minPlayers": 2,
                         "maxPlayers": 2
+                      }""")
+                .when().post("/lobby")
+                .then()
+                .statusCode(400);
+    }
+
+    @Test
+    void lobbyConfigThatExceedsTheCubeIsRejected() {
+        given()
+                .contentType("application/json")
+                .body("""
+                      {
+                        "draftType": "burn",
+                        "config": {"cubeID": "it-burn-cube", "cardsPerPack": 15, "packsPerPlayer": 3,
+                                   "cardsDraftedPerPack": 1, "cardsBurnedPerPack": 1},
+                        "hostAccountID": "acct-lobby-host",
+                        "hostDisplayName": "Host",
+                        "minPlayers": 12,
+                        "maxPlayers": 12
                       }""")
                 .when().post("/lobby")
                 .then()

@@ -10,6 +10,7 @@ import org.magic.burnDraft.api.BurnRemainderPolicy;
 import org.magic.burnDraft.app.GameCoordination.BurnGameCoordinationWorker;
 import org.magic.lobbyService.api.LobbyPlayer;
 import org.magic.lobbyService.app.DraftTypeHandler;
+import org.magic.lobbyService.app.LobbyValidationException;
 
 import io.smallrye.mutiny.Uni;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -46,6 +47,45 @@ public class BurnDraftTypeHandler implements DraftTypeHandler {
     @Override
     public int defaultMaxPlayers() {
         return 12;
+    }
+
+    @Override
+    public void validateLobbyConfig(final int minPlayers, final int maxPlayers,
+                                    final Map<String, Object> config, final int cubeCardCount) {
+        int cardsPerPack = DraftTypeHandler.intConfig(config, "cardsPerPack", 15);
+        int packsPerPlayer = DraftTypeHandler.intConfig(config, "packsPerPlayer", 3);
+        int cardsDraftedPerPack = DraftTypeHandler.intConfig(config, "cardsDraftedPerPack", 1);
+        int cardsBurnedPerPack = DraftTypeHandler.intConfig(config, "cardsBurnedPerPack", 1);
+
+        if (cardsPerPack < 1 || cardsPerPack > 25) {
+            throw new LobbyValidationException("cardsPerPack must be between 1 and 25");
+        }
+        if (packsPerPlayer < 1 || packsPerPlayer > 30) {
+            throw new LobbyValidationException("packsPerPlayer must be between 1 and 30");
+        }
+        if (cardsDraftedPerPack < 1 || cardsDraftedPerPack > 25) {
+            throw new LobbyValidationException("cardsDraftedPerPack must be between 1 and 25");
+        }
+        if (cardsBurnedPerPack < 0 || cardsBurnedPerPack > 25) {
+            throw new LobbyValidationException("cardsBurnedPerPack must be between 0 and 25");
+        }
+        int handledPerTurn = cardsDraftedPerPack + cardsBurnedPerPack;
+        if (handledPerTurn < 1 || handledPerTurn > cardsPerPack) {
+            throw new LobbyValidationException(
+                    "cardsDraftedPerPack + cardsBurnedPerPack must be between 1 and cardsPerPack");
+        }
+        try {
+            remainderPolicy(config);
+        } catch (IllegalStateException e) {
+            throw new LobbyValidationException(e.getMessage());
+        }
+
+        long totalCardsNeeded = (long) maxPlayers * packsPerPlayer * cardsPerPack;
+        if (totalCardsNeeded > cubeCardCount) {
+            throw new LobbyValidationException(
+                    "Burn draft needs " + totalCardsNeeded + " cards for " + maxPlayers
+                            + " players, but this cube has " + cubeCardCount);
+        }
     }
 
     @Override

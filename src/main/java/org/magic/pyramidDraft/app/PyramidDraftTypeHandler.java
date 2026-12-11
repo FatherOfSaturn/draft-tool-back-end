@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.magic.common.util.GuestIdentity;
 import org.magic.lobbyService.api.LobbyPlayer;
 import org.magic.lobbyService.app.DraftTypeHandler;
+import org.magic.lobbyService.app.LobbyValidationException;
 import org.magic.pyramidDraft.api.GameCreationInfo;
 import org.magic.pyramidDraft.api.PlayerCreationInfo;
 import org.magic.pyramidDraft.app.GameCoordination.GameCoordinationWorker;
@@ -44,6 +45,35 @@ public class PyramidDraftTypeHandler implements DraftTypeHandler {
     @Override
     public int defaultMaxPlayers() {
         return 2;
+    }
+
+    @Override
+    public void validateLobbyConfig(final int minPlayers, final int maxPlayers,
+                                    final Map<String, Object> config, final int cubeCardCount) {
+        if (minPlayers != 2 || maxPlayers != 2) {
+            throw new LobbyValidationException("Pyramid draft requires exactly 2 players");
+        }
+
+        int doubleDraftPicks = DraftTypeHandler.intConfig(config, "numberOfDoubleDraftPicksPerPlayer", 0);
+        if (doubleDraftPicks < 0 || doubleDraftPicks > 10) {
+            throw new LobbyValidationException(
+                    "numberOfDoubleDraftPicksPerPlayer must be between 0 and 10");
+        }
+
+        PyramidPackPlan plan;
+        try {
+            plan = PyramidPackPlan.forCubeSize(cubeCardCount);
+        } catch (IllegalArgumentException e) {
+            throw new LobbyValidationException(
+                    "Pyramid draft requires a cube with at least " + PyramidPackPlan.MIN_CUBE_SIZE
+                            + " cards, but this cube has " + cubeCardCount);
+        }
+
+        if (plan.totalCardsRequired() > cubeCardCount) {
+            throw new LobbyValidationException(
+                    "Pyramid draft needs " + plan.totalCardsRequired() + " cards for this cube size, but this cube has "
+                            + cubeCardCount);
+        }
     }
 
     @Override

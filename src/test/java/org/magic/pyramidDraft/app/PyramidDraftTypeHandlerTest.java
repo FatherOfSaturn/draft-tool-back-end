@@ -11,6 +11,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.magic.lobbyService.api.LobbyPlayer;
+import org.magic.lobbyService.app.LobbyValidationException;
 import org.magic.pyramidDraft.api.GameCreationInfo;
 import org.magic.pyramidDraft.api.GameInfo;
 import org.magic.pyramidDraft.app.GameCoordination.GameCoordinationWorker;
@@ -72,5 +73,45 @@ class PyramidDraftTypeHandlerTest {
         ArgumentCaptor<GameCreationInfo> captor = ArgumentCaptor.forClass(GameCreationInfo.class);
         verify(gameWorker).startGame(captor.capture());
         assertEquals(0, captor.getValue().numberOfDoubleDraftPicksPerPlayer());
+    }
+
+    @Test
+    void acceptsSupportedCubeAndTwoPlayers() {
+        PyramidDraftTypeHandler handler = new PyramidDraftTypeHandler(gameWorker);
+
+        handler.validateLobbyConfig(2, 2, Map.of("numberOfDoubleDraftPicksPerPlayer", 3), 360);
+    }
+
+    @Test
+    void rejectsNonTwoPlayerLobby() {
+        PyramidDraftTypeHandler handler = new PyramidDraftTypeHandler(gameWorker);
+
+        assertThrows(LobbyValidationException.class,
+                () -> handler.validateLobbyConfig(2, 3, Map.of(), 360));
+    }
+
+    @Test
+    void rejectsCubeTooSmallForPyramidPlan() {
+        PyramidDraftTypeHandler handler = new PyramidDraftTypeHandler(gameWorker);
+
+        assertThrows(LobbyValidationException.class,
+                () -> handler.validateLobbyConfig(2, 2, Map.of(), 328));
+    }
+
+    @Test
+    void rejectsCubeTooSmallForSelectedSizeBand() {
+        PyramidDraftTypeHandler handler = new PyramidDraftTypeHandler(gameWorker);
+
+        assertThrows(LobbyValidationException.class,
+                () -> handler.validateLobbyConfig(2, 2, Map.of(), 411));
+    }
+
+    @Test
+    void rejectsOutOfRangeDoubleDraftPicks() {
+        PyramidDraftTypeHandler handler = new PyramidDraftTypeHandler(gameWorker);
+
+        assertThrows(LobbyValidationException.class,
+                () -> handler.validateLobbyConfig(2, 2,
+                        Map.of("numberOfDoubleDraftPicksPerPlayer", 11), 360));
     }
 }

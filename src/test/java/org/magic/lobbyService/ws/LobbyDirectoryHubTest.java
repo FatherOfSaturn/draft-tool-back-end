@@ -43,7 +43,7 @@ class LobbyDirectoryHubTest {
 
     @Test
     void shouldSendSnapshot() {
-        LobbySummary summary = new LobbySummary("ABC12", "pyramid", "Host", false,
+        LobbySummary summary = new LobbySummary("ABC12", "pyramid", "cube-1", "Test Cube", "Host", false,
                 1, 2, 4, 3, LobbyStatus.WAITING, Instant.now());
 
         LobbyDirectoryEvent snapshot = hub.snapshot(List.of(summary));

@@ -65,6 +65,18 @@ class RateLimitFilterTest {
     }
 
     @Test
+    void shouldAbortWith429WhenCubeLookupOverLimit() throws Exception {
+        remote("203.0.113.9");
+        when(uriInfo.getPath()).thenReturn("cube/cube-1");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(rateLimiter.isAllowed(eq("203.0.113.9"), eq(60), any())).thenReturn(false);
+
+        Response response = filter.filter(requestContext);
+
+        assertEquals(429, response.getStatus());
+    }
+
+    @Test
     void shouldAbortWith429WhenLobbyOverLimit() throws Exception {
         remote("203.0.113.9");
         when(uriInfo.getPath()).thenReturn("lobby/ABC12345/join");
@@ -310,6 +322,7 @@ class RateLimitFilterTest {
                 enabled,
                 20, Duration.ofSeconds(60),
                 120, Duration.ofSeconds(60),
+                60, Duration.ofSeconds(60),
                 60, Duration.ofSeconds(60),
                 3, Duration.ofSeconds(60),
                 5, Duration.ofHours(1),

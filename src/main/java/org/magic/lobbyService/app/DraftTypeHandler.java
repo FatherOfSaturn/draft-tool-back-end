@@ -30,6 +30,19 @@ public interface DraftTypeHandler {
     int defaultMaxPlayers();
 
     /**
+     * Validates a lobby's player slots and opaque config against the actual
+     * cube before the lobby is persisted.
+     *
+     * @param minPlayers   minimum players required to start
+     * @param maxPlayers   maximum player capacity
+     * @param config       the opaque lobby config for this draft type
+     * @param cubeCardCount mainboard card count of the resolved cube
+     * @throws LobbyValidationException when the setup is invalid for this draft type
+     */
+    void validateLobbyConfig(int minPlayers, int maxPlayers, Map<String, Object> config,
+                             int cubeCardCount);
+
+    /**
      * Starts a game for the given draft type. The game ID is always generated
      * by the backend and returned once the game has been created.
      *

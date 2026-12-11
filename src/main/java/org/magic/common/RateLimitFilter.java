@@ -17,6 +17,7 @@ import jakarta.ws.rs.core.Response;
  * <ul>
  *   <li>{@code /account/login} — guards the Google token verification path against brute force</li>
  *   <li>{@code /scryfall/...} — guards cost-amplifying proxied external API calls</li>
+ *   <li>{@code /cube/...} — guards CubeCobra metadata lookups</li>
  *   <li>{@code /lobby} — guards lobby create/join/poll churn</li>
  *   <li>{@code POST /support} — guards support-request creation spam with two
  *       tiers: a short burst cap and a longer hourly cap (per-email limits
@@ -59,6 +60,8 @@ public class RateLimitFilter {
     private final Duration loginWindow;
     private final int scryfallMax;
     private final Duration scryfallWindow;
+    private final int cubeMax;
+    private final Duration cubeWindow;
     private final int lobbyMax;
     private final Duration lobbyWindow;
     private final int supportBurstMax;
@@ -84,6 +87,8 @@ public class RateLimitFilter {
             @ConfigProperty(name = "rate-limit.login.window", defaultValue = "PT60S") final Duration loginWindow,
             @ConfigProperty(name = "rate-limit.scryfall.max", defaultValue = "120") final int scryfallMax,
             @ConfigProperty(name = "rate-limit.scryfall.window", defaultValue = "PT60S") final Duration scryfallWindow,
+            @ConfigProperty(name = "rate-limit.cube.max", defaultValue = "60") final int cubeMax,
+            @ConfigProperty(name = "rate-limit.cube.window", defaultValue = "PT60S") final Duration cubeWindow,
             @ConfigProperty(name = "rate-limit.lobby.max", defaultValue = "60") final int lobbyMax,
             @ConfigProperty(name = "rate-limit.lobby.window", defaultValue = "PT60S") final Duration lobbyWindow,
             @ConfigProperty(name = "rate-limit.support.burst.max", defaultValue = "3") final int supportBurstMax,
@@ -103,6 +108,8 @@ public class RateLimitFilter {
         this.loginWindow = loginWindow;
         this.scryfallMax = scryfallMax;
         this.scryfallWindow = scryfallWindow;
+        this.cubeMax = cubeMax;
+        this.cubeWindow = cubeWindow;
         this.lobbyMax = lobbyMax;
         this.lobbyWindow = lobbyWindow;
         this.supportBurstMax = supportBurstMax;
@@ -164,6 +171,9 @@ public class RateLimitFilter {
         }
         if (path.startsWith("scryfall")) {
             return List.of(new Limit(scryfallMax, scryfallWindow));
+        }
+        if (path.startsWith("cube")) {
+            return List.of(new Limit(cubeMax, cubeWindow));
         }
         if (path.startsWith("lobby")) {
             return List.of(new Limit(lobbyMax, lobbyWindow));

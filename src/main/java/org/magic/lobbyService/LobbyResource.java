@@ -13,6 +13,7 @@ import org.magic.lobbyService.api.StartGameRequest;
 import org.magic.lobbyService.api.WsTicketRequest;
 import org.magic.lobbyService.api.WsTicketResponse;
 import org.magic.lobbyService.app.LobbyService;
+import org.magic.lobbyService.app.LobbyValidationException;
 import org.magic.lobbyService.ws.LobbyWsTicketService;
 
 import io.smallrye.mutiny.Uni;
@@ -66,19 +67,14 @@ public class LobbyResource {
     @Consumes(MediaType.APPLICATION_JSON)
     @Operation(summary = "Create a lobby",
             description = "Creates a new lobby and adds the caller as host. Returns the lobby and the host's lobby " +
-                    "token, which must be retained for polling, kicking, and starting. Returns 400 for an " +
-                    "unsupported draft type.")
+                    "token, which must be retained for polling, kicking, and starting. The cube is resolved to " +
+                    "validate the setup and to fill in cubeName when the caller does not supply one. Returns 400 " +
+                    "for an invalid draft type, player count, cube ID, missing cube, or game configuration.")
     public Uni<Response> createLobby(@Valid final CreateLobbyRequest request) {
         return lobbyService.createLobby(request)
                 .map(response -> Response.status(Response.Status.CREATED).entity(response).build())
-                .onFailure(IllegalStateException.class)
-                .transform(t -> {
-                    if (t.getMessage() != null && (t.getMessage().contains("Unsupported draft type")
-                            || t.getMessage().contains("passkey"))) {
-                        return new WebApplicationException(t.getMessage(), Response.Status.BAD_REQUEST);
-                    }
-                    return new WebApplicationException(t.getMessage(), Response.Status.INTERNAL_SERVER_ERROR);
-                });
+                .onFailure(LobbyValidationException.class)
+                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.BAD_REQUEST));
     }
 
     /**

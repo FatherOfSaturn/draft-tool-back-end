@@ -171,6 +171,35 @@ class ExternalClientsIT {
         assertNotNull(cube);
     }
 
+    @Test
+    void cubeMetadataEndpointReturnsNameAndCardCount() {
+        JsonNode body = It.tree(given()
+                .when().get("/cube/cube-abc")
+                .then()
+                .statusCode(200)
+                .extract().asString());
+
+        assertEquals("cube-abc", body.get("cubeID").asText());
+        assertEquals("WaWa's \"Best of\" Cube (Vintage+Power)", body.get("cubeName").asText());
+        assertEquals(360, body.get("cardCount").asInt());
+    }
+
+    @Test
+    void cubeMetadataEndpointReturns404ForMissingCube() {
+        given()
+                .when().get("/cube/missing-cube")
+                .then()
+                .statusCode(404);
+    }
+
+    @Test
+    void cubeMetadataEndpointRejectsInvalidCubeID() {
+        given()
+                .when().get("/cube/not%20valid")
+                .then()
+                .statusCode(400);
+    }
+
     /**
      * The money path: POST /game (public API) -> worker -> CubeDownloader ->
      * reactive REST client -> external HTTP -> packs persisted in MongoDB.

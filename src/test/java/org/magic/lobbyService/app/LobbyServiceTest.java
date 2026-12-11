@@ -12,6 +12,8 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.magic.common.cube.CubeInfo;
+import org.magic.common.cube.CubeInfoService;
 import org.magic.lobbyService.api.CreateLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyResponse;
@@ -29,6 +31,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import io.smallrye.mutiny.Uni;
 import jakarta.enterprise.inject.Instance;
+import jakarta.ws.rs.NotFoundException;
 
 @ExtendWith(MockitoExtension.class)
 class LobbyServiceTest {
@@ -48,6 +51,9 @@ class LobbyServiceTest {
     @Mock
     LobbyDirectoryHub directoryHub;
 
+    @Mock
+    CubeInfoService cubeInfoService;
+
     LobbyCleanupSettings cleanupSettings;
 
     LobbyService service;
@@ -65,6 +71,8 @@ class LobbyServiceTest {
         lenient().when(classicHandler.draftType()).thenReturn("classic");
         lenient().when(classicHandler.defaultMinPlayers()).thenReturn(4);
         lenient().when(classicHandler.defaultMaxPlayers()).thenReturn(12);
+        lenient().when(cubeInfoService.getCubeInfo(anyString()))
+                .thenReturn(Uni.createFrom().item(new CubeInfo("cube-1", "Test Cube", 360)));
     }
 
     @Test
@@ -74,7 +82,7 @@ class LobbyServiceTest {
         when(pyramidHandler.startGame(eq("cube-1"), anyList(), anyMap()))
                 .thenReturn(Uni.createFrom().item("game-123"));
 
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         Lobby result = service.startGame("ABC12", new StartGameRequest("tok-0")).await().indefinitely();
 
@@ -91,7 +99,7 @@ class LobbyServiceTest {
         when(classicHandler.startGame(eq("cube-1"), anyList(), anyMap()))
                 .thenReturn(Uni.createFrom().item("classic-game-1"));
 
-        service = new LobbyService(dbHandler, instanceOf(classicHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(classicHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         Lobby result = service.startGame("ABC12", new StartGameRequest("tok-0")).await().indefinitely();
 
@@ -110,7 +118,7 @@ class LobbyServiceTest {
         when(pyramidHandler.startGame(anyString(), anyList(), anyMap()))
                 .thenReturn(Uni.createFrom().item("game-123"));
 
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         service.startGame("ABC12", new StartGameRequest("tok-0")).await().indefinitely();
 
@@ -126,7 +134,7 @@ class LobbyServiceTest {
         Lobby lobby = lobby("bogus", 4, 12, 4);
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
 
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         assertThrows(IllegalStateException.class,
                 () -> service.startGame("ABC12", new StartGameRequest("tok-0")).await().indefinitely());
@@ -143,7 +151,7 @@ class LobbyServiceTest {
         when(pyramidHandler.startGame(anyString(), anyList(), anyMap()))
                 .thenReturn(Uni.createFrom().failure(new RuntimeException("boom")));
 
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.startGame("ABC12", new StartGameRequest("tok-0")).await().indefinitely());
@@ -155,10 +163,10 @@ class LobbyServiceTest {
     @Test
     void shouldCreatePrivateLobbyWithHashedPasskeyAndCreatorName() {
         when(dbHandler.lobbyExists(anyString())).thenReturn(Uni.createFrom().item(false));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         JoinLobbyResponse response = service.createLobby(new CreateLobbyRequest(
-                "pyramid", Map.of(), "host-1", "Host", 2, 3, true, "friends-only"))
+                "pyramid", Map.of("cubeID", "cube-1"), "host-1", "Host", 2, 2, true, "friends-only"))
                 .await().indefinitely();
 
         Lobby lobby = response.lobby();
@@ -173,11 +181,11 @@ class LobbyServiceTest {
 
     @Test
     void shouldRejectPrivateLobbyCreationWithoutPasskey() {
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
+        LobbyValidationException ex = assertThrows(LobbyValidationException.class,
                 () -> service.createLobby(new CreateLobbyRequest(
-                        "pyramid", Map.of(), "host-1", "Host", 2, 2, true, "  "))
+                        "pyramid", Map.of("cubeID", "cube-1"), "host-1", "Host", 2, 2, true, "  "))
                         .await().indefinitely());
 
         assertTrue(ex.getMessage().contains("passkey"));
@@ -187,7 +195,7 @@ class LobbyServiceTest {
     @Test
     void shouldDefaultAnonymousHostNameAndGuestIdentity() {
         when(dbHandler.lobbyExists(anyString())).thenReturn(Uni.createFrom().item(false));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         JoinLobbyResponse response = service.createLobby(createLobbyRequest("pyramid", null, null,
                 null, null)).await().indefinitely();
@@ -203,7 +211,7 @@ class LobbyServiceTest {
     void shouldRejectPrivateLobbyJoinWithoutOrWithWrongPasskey() {
         Lobby lobby = privateLobby("secret");
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         SecurityException missing = assertThrows(SecurityException.class,
                 () -> service.joinLobby("ABC12", new JoinLobbyRequest("acc-9", "New"))
@@ -221,7 +229,7 @@ class LobbyServiceTest {
     void shouldJoinPrivateLobbyWithCorrectPasskey() {
         Lobby lobby = privateLobby("secret");
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         JoinLobbyResponse response = service.joinLobby(
                 "ABC12", new JoinLobbyRequest("acc-9", "New", "secret")).await().indefinitely();
@@ -233,7 +241,7 @@ class LobbyServiceTest {
     @Test
     void shouldApplyPyramidDefaultsOnLobbyCreation() {
         when(dbHandler.lobbyExists(anyString())).thenReturn(Uni.createFrom().item(false));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         JoinLobbyResponse response = service.createLobby(createLobbyRequest("pyramid", null, null)).await().indefinitely();
 
@@ -248,7 +256,7 @@ class LobbyServiceTest {
     @Test
     void shouldApplyClassicDefaultsOnLobbyCreation() {
         when(dbHandler.lobbyExists(anyString())).thenReturn(Uni.createFrom().item(false));
-        service = new LobbyService(dbHandler, instanceOf(classicHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(classicHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         JoinLobbyResponse response = service.createLobby(createLobbyRequest("classic", null, null)).await().indefinitely();
 
@@ -257,21 +265,121 @@ class LobbyServiceTest {
     }
 
     @Test
+    void shouldPopulateCubeNameFromLookupWhenMissing() {
+        when(dbHandler.lobbyExists(anyString())).thenReturn(Uni.createFrom().item(false));
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
+
+        JoinLobbyResponse response = service.createLobby(createLobbyRequest("pyramid", 2, 2)).await().indefinitely();
+
+        assertEquals("Test Cube", response.lobby().getConfig().get("cubeName"));
+        assertEquals("cube-1", response.lobby().getConfig().get("cubeID"));
+    }
+
+    @Test
+    void shouldKeepSuppliedCubeName() {
+        when(dbHandler.lobbyExists(anyString())).thenReturn(Uni.createFrom().item(false));
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
+        CreateLobbyRequest request = new CreateLobbyRequest(
+                "pyramid", Map.of("cubeID", "cube-1", "cubeName", "  My Cube  "),
+                "host-1", "Host", 2, 2);
+
+        JoinLobbyResponse response = service.createLobby(request).await().indefinitely();
+
+        assertEquals("My Cube", response.lobby().getConfig().get("cubeName"));
+    }
+
+    @Test
+    void shouldMapMissingCubeToValidationFailure() {
+        when(cubeInfoService.getCubeInfo(anyString()))
+                .thenReturn(Uni.createFrom().failure(new NotFoundException("Cube not found: cube-1")));
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
+
+        LobbyValidationException ex = assertThrows(LobbyValidationException.class,
+                () -> service.createLobby(createLobbyRequest("pyramid", 2, 2)).await().indefinitely());
+
+        assertTrue(ex.getMessage().contains("Cube not found"));
+        verify(dbHandler, never()).insertLobby(any());
+    }
+
+    @Test
+    void shouldRejectLobbyWhenHandlerValidationFails() {
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
+        doThrow(new LobbyValidationException("Cube too small"))
+                .when(pyramidHandler).validateLobbyConfig(eq(2), eq(2), anyMap(), eq(360));
+
+        LobbyValidationException ex = assertThrows(LobbyValidationException.class,
+                () -> service.createLobby(createLobbyRequest("pyramid", 2, 2)).await().indefinitely());
+
+        assertTrue(ex.getMessage().contains("Cube too small"));
+        verify(dbHandler, never()).insertLobby(any());
+    }
+
+    @Test
+    void shouldRejectPyramidLobbyWithMoreThanTwoPlayerSlots() {
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
+
+        LobbyValidationException ex = assertThrows(LobbyValidationException.class,
+                () -> service.createLobby(createLobbyRequest("pyramid", 2, 3)).await().indefinitely());
+
+        assertTrue(ex.getMessage().contains("supports between 2 and 2"));
+        verify(cubeInfoService, never()).getCubeInfo(anyString());
+        verify(dbHandler, never()).insertLobby(any());
+    }
+
+    @Test
+    void shouldRejectLobbyWithoutCubeID() {
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
+        CreateLobbyRequest request = new CreateLobbyRequest(
+                "pyramid", Map.of(), "host-1", "Host", 2, 2);
+
+        LobbyValidationException ex = assertThrows(LobbyValidationException.class,
+                () -> service.createLobby(request).await().indefinitely());
+
+        assertTrue(ex.getMessage().contains("cubeID is required"));
+        verify(dbHandler, never()).insertLobby(any());
+    }
+
+    @Test
+    void shouldRejectInvalidCubeID() {
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
+        CreateLobbyRequest request = new CreateLobbyRequest(
+                "pyramid", Map.of("cubeID", "not a cube"), "host-1", "Host", 2, 2);
+
+        LobbyValidationException ex = assertThrows(LobbyValidationException.class,
+                () -> service.createLobby(request).await().indefinitely());
+
+        assertTrue(ex.getMessage().contains("cubeID in lobby config is invalid"));
+        verify(cubeInfoService, never()).getCubeInfo(anyString());
+        verify(dbHandler, never()).insertLobby(any());
+    }
+
+    @Test
+    void shouldRejectInvertedPlayerBounds() {
+        service = new LobbyService(dbHandler, instanceOf(classicHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
+
+        LobbyValidationException ex = assertThrows(LobbyValidationException.class,
+                () -> service.createLobby(createLobbyRequest("classic", 8, 4)).await().indefinitely());
+
+        assertTrue(ex.getMessage().contains("minPlayers must be less than or equal to maxPlayers"));
+        verify(cubeInfoService, never()).getCubeInfo(anyString());
+    }
+
+    @Test
     void shouldKeepExplicitPlayerOverridesOnLobbyCreation() {
         when(dbHandler.lobbyExists(anyString())).thenReturn(Uni.createFrom().item(false));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(classicHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
-        JoinLobbyResponse response = service.createLobby(createLobbyRequest("pyramid", 3, 5)).await().indefinitely();
+        JoinLobbyResponse response = service.createLobby(createLobbyRequest("classic", 4, 8)).await().indefinitely();
 
-        assertEquals(3, response.lobby().getMinPlayers());
-        assertEquals(5, response.lobby().getMaxPlayers());
+        assertEquals(4, response.lobby().getMinPlayers());
+        assertEquals(8, response.lobby().getMaxPlayers());
     }
 
     @Test
     void shouldRejectStartWhenCallerIsNotHost() {
         Lobby lobby = lobby("pyramid", 2, 2, 2);
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.startGame("ABC12", new StartGameRequest("some-other-token")).await().indefinitely());
@@ -284,7 +392,7 @@ class LobbyServiceTest {
     void shouldRejectJoinWhenAccountAlreadyInLobby() {
         Lobby lobby = lobby("pyramid", 2, 2, 2);
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.joinLobby("ABC12", new JoinLobbyRequest("acc-0", "New Name")).await().indefinitely());
@@ -296,7 +404,7 @@ class LobbyServiceTest {
     void shouldRejectJoinWhenDisplayNameAlreadyTakenCaseInsensitive() {
         Lobby lobby = lobby("pyramid", 2, 2, 1);
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.joinLobby("ABC12", new JoinLobbyRequest("acc-9", "  p0  ")).await().indefinitely());
@@ -308,7 +416,7 @@ class LobbyServiceTest {
     void shouldRejectJoinWhenLobbyIsFull() {
         Lobby lobby = lobby("pyramid", 2, 2, 2);
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.joinLobby("ABC12", new JoinLobbyRequest("acc-9", "New Name")).await().indefinitely());
@@ -320,7 +428,7 @@ class LobbyServiceTest {
     void shouldRejectJoinWhenDisplayNameIsBlank() {
         Lobby lobby = lobby("pyramid", 2, 2, 1);
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.joinLobby("ABC12", new JoinLobbyRequest(null, "   ")).await().indefinitely());
@@ -332,7 +440,7 @@ class LobbyServiceTest {
     void shouldJoinLobbyWithTrimmedName() {
         Lobby lobby = lobby("pyramid", 2, 2, 1);
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         JoinLobbyResponse response = service.joinLobby("ABC12", new JoinLobbyRequest("acc-9", "  New Player  "))
                 .await().indefinitely();
@@ -349,7 +457,7 @@ class LobbyServiceTest {
     void shouldRejectKickWhenNotHost() {
         Lobby lobby = lobbyWithHost("host-1", new LobbyPlayer(null, "Guest", 1, "tok-guest", Instant.now()));
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.kickPlayer("ABC12", new KickPlayerRequest("someone-else", 1)).await().indefinitely());
@@ -362,7 +470,7 @@ class LobbyServiceTest {
     void shouldRejectKickWhenTargetSlotNotFound() {
         Lobby lobby = lobbyWithHost("host-1", new LobbyPlayer(null, "Guest", 1, "tok-guest", Instant.now()));
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.kickPlayer("ABC12", new KickPlayerRequest("tok-host", 99)).await().indefinitely());
@@ -374,7 +482,7 @@ class LobbyServiceTest {
     void shouldRejectKickWhenTargetIsHost() {
         Lobby lobby = lobbyWithHost("host-1", new LobbyPlayer(null, "Guest", 1, "tok-guest", Instant.now()));
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.kickPlayer("ABC12", new KickPlayerRequest("tok-host", 0)).await().indefinitely());
@@ -387,7 +495,7 @@ class LobbyServiceTest {
         Lobby lobby = lobbyWithHost("host-1", new LobbyPlayer(null, "Guest", 1, "tok-guest", Instant.now()));
         lobby.setStatus(LobbyStatus.STARTED);
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.kickPlayer("ABC12", new KickPlayerRequest("tok-host", 1)).await().indefinitely());
@@ -399,7 +507,7 @@ class LobbyServiceTest {
     void shouldKickPlayerAndStartHostAloneClockWhenOnlyHostRemains() {
         Lobby lobby = lobbyWithHost("host-1", new LobbyPlayer(null, "Guest", 1, "tok-guest", Instant.now()));
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         Lobby result = service.kickPlayer("ABC12", new KickPlayerRequest("tok-host", 1)).await().indefinitely();
 
@@ -415,7 +523,7 @@ class LobbyServiceTest {
                 new LobbyPlayer(null, "Guest", 1, "tok-guest-1", Instant.now()),
                 new LobbyPlayer(null, "Guest 2", 2, "tok-guest-2", Instant.now()));
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         Lobby result = service.kickPlayer("ABC12", new KickPlayerRequest("tok-host", 1)).await().indefinitely();
 
@@ -427,7 +535,7 @@ class LobbyServiceTest {
     void shouldLeaveLobbyByToken() {
         Lobby lobby = lobbyWithHost("host-1", new LobbyPlayer(null, "Guest", 1, "tok-guest", Instant.now()));
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         Lobby result = service.leaveLobby("ABC12", new LeaveLobbyRequest("tok-guest")).await().indefinitely();
 
@@ -441,7 +549,7 @@ class LobbyServiceTest {
     void shouldDeleteLobbyWhenHostLeaves() {
         Lobby lobby = lobbyWithHost("host-1", new LobbyPlayer(null, "Guest", 1, "tok-guest", Instant.now()));
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         Lobby result = service.leaveLobby("ABC12", new LeaveLobbyRequest("tok-host")).await().indefinitely();
 
@@ -459,7 +567,7 @@ class LobbyServiceTest {
         lobby.getPlayers().get(1).setLastPollAt(Instant.now());
         when(dbHandler.findLobbiesByStatus(LobbyStatus.WAITING))
                 .thenReturn(Uni.createFrom().item(List.of(lobby)));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         service.heartbeatCleanup().await().indefinitely();
 
@@ -476,6 +584,7 @@ class LobbyServiceTest {
         older.setLobbyCode("OLDER01");
         older.setCreatedAt(now.minusSeconds(60));
         older.setCreatorDisplayName("Old Host");
+        older.setConfig(Map.of("cubeID", " cube-1 ", "cubeName", " Old Cube "));
 
         Lobby newer = lobby("classic", 4, 12, 4);
         newer.setLobbyCode("NEWER01");
@@ -485,15 +594,20 @@ class LobbyServiceTest {
         Lobby full = lobby("pyramid", 2, 2, 2);
         full.setLobbyCode("FULL001");
         full.setCreatedAt(now.minusSeconds(30));
+        full.setConfig(Map.of("cubeID", 5, "cubeName", " "));
 
         when(dbHandler.findLobbiesByStatus(LobbyStatus.WAITING))
                 .thenReturn(Uni.createFrom().item(List.of(older, newer, full)));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         var all = service.listLobbies(null, false, 10).await().indefinitely();
         assertEquals(List.of("NEWER01", "FULL001", "OLDER01"),
                 all.stream().map(s -> s.lobbyCode()).toList());
         assertEquals("Old Host", all.get(2).creatorDisplayName());
+        assertEquals("cube-1", all.get(2).cubeID());
+        assertEquals("Old Cube", all.get(2).cubeName());
+        assertNull(all.get(1).cubeID());
+        assertNull(all.get(1).cubeName());
         assertTrue(all.get(0).privateLobby());
         assertEquals(8, all.get(0).vacantSlots());
 
@@ -505,7 +619,7 @@ class LobbyServiceTest {
     void shouldRejectLeaveWhenTokenDoesNotMatchAnyPlayer() {
         Lobby lobby = lobbyWithHost("host-1", new LobbyPlayer(null, "Guest", 1, "tok-guest", Instant.now()));
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.leaveLobby("ABC12", new LeaveLobbyRequest("some-other-token")).await().indefinitely());
@@ -520,7 +634,7 @@ class LobbyServiceTest {
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
         when(dbHandler.touchPlayer(eq("ABC12"), eq("tok-0"), any(Instant.class)))
                 .thenReturn(Uni.createFrom().voidItem());
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         service.getLobby("ABC12", "tok-0").await().indefinitely();
 
@@ -531,7 +645,7 @@ class LobbyServiceTest {
     void shouldNotWriteHeartbeatWithoutPlayerToken() {
         Lobby lobby = lobby("pyramid", 2, 2, 2);
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         service.getLobby("ABC12", null).await().indefinitely();
 
@@ -542,7 +656,7 @@ class LobbyServiceTest {
     void shouldRejectLeaveWithoutToken() {
         Lobby lobby = lobbyWithHost("host-1", new LobbyPlayer(null, "Guest", 1, "tok-guest", Instant.now()));
         when(dbHandler.findByCode("ABC12")).thenReturn(Uni.createFrom().item(lobby));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.leaveLobby("ABC12", new LeaveLobbyRequest(null)).await().indefinitely());
@@ -557,7 +671,7 @@ class LobbyServiceTest {
         lobby.getPlayers().get(0).setLastPollAt(Instant.now());
         when(dbHandler.findLobbiesByStatus(LobbyStatus.WAITING))
                 .thenReturn(Uni.createFrom().item(List.of(lobby)));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         service.heartbeatCleanup().await().indefinitely();
 
@@ -572,7 +686,7 @@ class LobbyServiceTest {
         lobby.setHostAloneSince(Instant.now().minus(Duration.ofMinutes(10)));
         when(dbHandler.findLobbiesByStatus(LobbyStatus.WAITING))
                 .thenReturn(Uni.createFrom().item(List.of(lobby)));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         service.heartbeatCleanup().await().indefinitely();
 
@@ -587,7 +701,7 @@ class LobbyServiceTest {
         lobby.setHostAloneSince(Instant.now().minus(Duration.ofMinutes(6)));
         when(dbHandler.findLobbiesByStatus(LobbyStatus.WAITING))
                 .thenReturn(Uni.createFrom().item(List.of(lobby)));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         service.heartbeatCleanup().await().indefinitely();
 
@@ -601,7 +715,7 @@ class LobbyServiceTest {
         Lobby lobby = lobby("pyramid", 2, 2, 2);
         when(dbHandler.findLobbiesCreatedBefore(any(Instant.class)))
                 .thenReturn(Uni.createFrom().item(List.of(lobby)));
-        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings);
+        service = new LobbyService(dbHandler, instanceOf(pyramidHandler), eventHub, directoryHub, cleanupSettings, cubeInfoService);
 
         service.maxLifetimeCleanup().await().indefinitely();
 
@@ -645,7 +759,7 @@ class LobbyServiceTest {
                                                   final Integer maxPlayers,
                                                   final String hostAccountID,
                                                   final String hostDisplayName) {
-        return new CreateLobbyRequest(draftType, Map.of(), hostAccountID, hostDisplayName,
+        return new CreateLobbyRequest(draftType, Map.of("cubeID", "cube-1"), hostAccountID, hostDisplayName,
                 minPlayers, maxPlayers);
     }
 
