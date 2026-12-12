@@ -49,7 +49,6 @@ public class CubeDownloader {
             }
             case "prod" -> {
                 return cubeCobraService.getCubeDataAsJson(cubeID)
-                                       .onFailure().invoke(e -> LOGGER.error("Got error trying to download Cube Json. {}", e))
                                        .onFailure().retry().atMost(3);
             }
             case "gapped" -> {

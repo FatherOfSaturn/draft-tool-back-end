@@ -31,6 +31,8 @@ public class CubeInfoService {
      * @return the cube metadata
      */
     public Uni<CubeInfo> getCubeInfo(final String cubeID) {
+        // Search traffic hits this path, so it must not log: a miss is an
+        // ordinary result, and anything else maps to a client-safe status.
         return cubeDownloader.getCubeForCubeID(cubeID)
                 .map(cube -> toInfo(cubeID, cube))
                 .onFailure().transform(t -> mapLookupFailure(cubeID, t));
@@ -50,7 +52,7 @@ public class CubeInfoService {
                 || failure instanceof WebApplicationException webApplicationException
                 && webApplicationException.getResponse() != null
                 && webApplicationException.getResponse().getStatus() == Response.Status.NOT_FOUND.getStatusCode()) {
-            return new NotFoundException("Cube not found: " + cubeID);
+            return new NotFoundException("Cube not found with ID: " + cubeID + ".");
         }
         return new WebApplicationException("Unable to load cube metadata for " + cubeID,
                 Response.Status.BAD_GATEWAY);

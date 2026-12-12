@@ -47,8 +47,9 @@ class CubeInfoServiceTest {
 
         CubeInfoService service = new CubeInfoService(cubeDownloader);
 
-        assertThrows(NotFoundException.class,
+        NotFoundException failure = assertThrows(NotFoundException.class,
                 () -> service.getCubeInfo("missing").await().indefinitely());
+        assertEquals("Cube not found with ID: missing.", failure.getMessage());
     }
 
     @Test
