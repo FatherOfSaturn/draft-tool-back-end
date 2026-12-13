@@ -59,7 +59,9 @@ public class LobbyDirectoryWsUpgradeCheck implements HttpUpgradeCheck {
     @Override
     public Uni<CheckResult> perform(final HttpUpgradeContext context) {
         HttpServerRequest request = context.httpRequest();
-        if (!originPolicy.isAllowed(request)) {
+        String originRejection = originPolicy.rejectionReason(request);
+        if (originRejection != null) {
+            LOGGER.warn("Rejected lobby-directory WebSocket upgrade: {}", originRejection);
             return CheckResult.rejectUpgrade(403);
         }
         if (rateLimitEnabled) {

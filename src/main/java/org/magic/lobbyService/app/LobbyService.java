@@ -53,6 +53,16 @@ public class LobbyService {
 
     private static final String ANONYMOUS_PLAYER = "Anonymous Player";
 
+    // User errors are reported inline so callers (and the access log) can tell
+    // *why* a request was refused instead of only seeing a bare 400/403.
+    private static final String CUBE_ID_REQUIRED = "cubeID is required in lobby config";
+    private static final String CUBE_ID_INVALID = "cubeID in lobby config is invalid";
+    private static final String PRIVATE_PASSKEY_REQUIRED = "passkey is required for a private lobby";
+    private static final String INVALID_PASSKEY = "Invalid passkey for private lobby";
+    private static final String ALREADY_IN_LOBBY = "Already in lobby";
+    private static final String NAME_TAKEN = "That name is already taken in this lobby";
+    private static final String LOBBY_FULL = "Lobby is full";
+
     private final LobbyDbHandler dbHandler;
     private final Instance<DraftTypeHandler> draftTypeHandlers;
     private final LobbyEventHub eventHub;
@@ -95,7 +105,7 @@ public class LobbyService {
             if (request.privateLobby()) {
                 String passkey = trimToNull(request.passkey());
                 if (passkey == null) {
-                    throw new LobbyValidationException("passkey is required for a private lobby");
+                    throw new LobbyValidationException(PRIVATE_PASSKEY_REQUIRED);
                 }
                 hashedPasskey = PasskeyHasher.hash(passkey);
             } else {
@@ -183,10 +193,10 @@ public class LobbyService {
     private static String requireCubeID(final Map<String, Object> config) {
         String cubeID = trimToNull(stringValue(config.get("cubeID")));
         if (cubeID == null) {
-            throw new LobbyValidationException("cubeID is required in lobby config");
+            throw new LobbyValidationException(CUBE_ID_REQUIRED);
         }
         if (!CUBE_ID_PATTERN.matcher(cubeID).matches()) {
-            throw new LobbyValidationException("cubeID in lobby config is invalid");
+            throw new LobbyValidationException(CUBE_ID_INVALID);
         }
         return cubeID;
     }
@@ -218,14 +228,14 @@ public class LobbyService {
 
                     if (lobby.isPrivateLobby() && !PasskeyHasher.matches(
                             request.passkey(), lobby.getPasskeySalt(), lobby.getPasskeyHash())) {
-                        throw new SecurityException("Invalid passkey for private lobby");
+                        throw new SecurityException(INVALID_PASSKEY);
                     }
 
                     if (request.accountID() != null) {
                         boolean alreadyJoined = lobby.getPlayers().stream()
                                 .anyMatch(p -> request.accountID().equals(p.getAccountID()));
                         if (alreadyJoined) {
-                            throw new IllegalStateException("Already in lobby");
+                            throw new IllegalStateException(ALREADY_IN_LOBBY);
                         }
                     }
 
@@ -234,11 +244,11 @@ public class LobbyService {
                             .filter(Objects::nonNull)
                             .anyMatch(existing -> displayName.equalsIgnoreCase(existing.trim()));
                     if (nameTaken) {
-                        throw new IllegalStateException("That name is already taken in this lobby");
+                        throw new IllegalStateException(NAME_TAKEN);
                     }
 
                     if (lobby.getPlayers().size() >= lobby.getMaxPlayers()) {
-                        throw new IllegalStateException("Lobby is full");
+                        throw new IllegalStateException(LOBBY_FULL);
                     }
 
                     int slotIndex = findNextSlotIndex(lobby.getPlayers());

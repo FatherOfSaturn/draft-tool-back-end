@@ -2,6 +2,7 @@ package org.magic.lobbyService;
 
 import java.util.List;
 
+import org.magic.common.api.ErrorMessage;
 import org.magic.lobbyService.api.CreateLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyResponse;
@@ -26,13 +27,13 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
-import jakarta.ws.rs.WebApplicationException;
-import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.Response;
 
 import org.eclipse.microprofile.openapi.annotations.Operation;
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
@@ -40,6 +41,11 @@ import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 /**
  * REST resource for managing draft-format-agnostic lobbies.
  * Supports creation, joining, leaving, polling, and game starting.
+ *
+ * <p>Failures return {@code {"message": "<reason>"}} so the caller can show
+ * why a request was refused. Quarkus REST otherwise sends an empty body for a
+ * {@link WebApplicationException}, which makes a 403 from, say, a stale lobby
+ * token indistinguishable from a bad passkey.</p>
  */
 @Path("/lobby")
 @Produces(MediaType.APPLICATION_JSON)
@@ -74,7 +80,7 @@ public class LobbyResource {
         return lobbyService.createLobby(request)
                 .map(response -> Response.status(Response.Status.CREATED).entity(response).build())
                 .onFailure(LobbyValidationException.class)
-                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.BAD_REQUEST));
+                .transform(t -> fail(t, Response.Status.BAD_REQUEST));
     }
 
     /**
@@ -95,10 +101,9 @@ public class LobbyResource {
                                              @Valid final JoinLobbyRequest request) {
         return lobbyService.joinLobby(lobbyCode, request)
                 .onFailure(IllegalStateException.class)
-                .transform(t -> new WebApplicationException(t.getMessage(),
-                        isJoinConflict(t) ? Response.Status.CONFLICT : Response.Status.NOT_FOUND))
+                .transform(t -> fail(t, isJoinConflict(t) ? Response.Status.CONFLICT : Response.Status.NOT_FOUND))
                 .onFailure(SecurityException.class)
-                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.FORBIDDEN));
+                .transform(t -> fail(t, Response.Status.FORBIDDEN));
     }
 
     /**
@@ -139,7 +144,7 @@ public class LobbyResource {
                                   @Valid final LeaveLobbyRequest request) {
         return lobbyService.leaveLobby(lobbyCode, request)
                 .onFailure(IllegalStateException.class)
-                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.NOT_FOUND));
+                .transform(t -> fail(t, Response.Status.NOT_FOUND));
     }
 
     /**
@@ -165,11 +170,11 @@ public class LobbyResource {
                         issued.expiresAt(),
                         "/ws/lobby/" + lobbyCode + "?ticket=" + issued.ticket()))
                 .onFailure(IllegalArgumentException.class)
-                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.BAD_REQUEST))
+                .transform(t -> fail(t, Response.Status.BAD_REQUEST))
                 .onFailure(SecurityException.class)
-                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.FORBIDDEN))
+                .transform(t -> fail(t, Response.Status.FORBIDDEN))
                 .onFailure(IllegalStateException.class)
-                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.NOT_FOUND));
+                .transform(t -> fail(t, Response.Status.NOT_FOUND));
     }
 
     /**
@@ -211,7 +216,7 @@ public class LobbyResource {
                                @HeaderParam("X-Player-Token") final String playerToken) {
         return lobbyService.getLobby(lobbyCode, playerToken)
                 .onFailure(IllegalStateException.class)
-                .transform(t -> new WebApplicationException(t.getMessage(), Response.Status.NOT_FOUND));
+                .transform(t -> fail(t, Response.Status.NOT_FOUND));
     }
 
     /**
@@ -236,6 +241,12 @@ public class LobbyResource {
                 .transform(t -> toStartGameException(t));
     }
 
+    private static WebApplicationException fail(final Throwable t, final Response.Status status) {
+        return new WebApplicationException(t.getMessage(), Response.status(status)
+                .entity(new ErrorMessage(t.getMessage()))
+                .build());
+    }
+
     private static boolean isJoinConflict(final Throwable t) {
         String msg = t.getMessage();
         return msg != null && (msg.contains("Already in lobby")
@@ -248,28 +259,28 @@ public class LobbyResource {
     private static WebApplicationException toKickException(final Throwable t) {
         String msg = t.getMessage();
         if (msg != null && msg.contains("Only the host")) {
-            return new WebApplicationException(msg, Response.Status.FORBIDDEN);
+            return fail(t, Response.Status.FORBIDDEN);
         }
         if (msg != null && (msg.contains("Unable to find lobby") || msg.contains("not found in lobby"))) {
-            return new WebApplicationException(msg, Response.Status.NOT_FOUND);
+            return fail(t, Response.Status.NOT_FOUND);
         }
-        return new WebApplicationException(msg, Response.Status.CONFLICT);
+        return fail(t, Response.Status.CONFLICT);
     }
 
     private static WebApplicationException toStartGameException(final Throwable t) {
         String msg = t.getMessage();
         if (msg != null && msg.contains("Only the host")) {
-            return new WebApplicationException(msg, Response.Status.FORBIDDEN);
+            return fail(t, Response.Status.FORBIDDEN);
         }
         if (msg != null && msg.contains("Not enough players")) {
-            return new WebApplicationException(msg, Response.Status.BAD_REQUEST);
+            return fail(t, Response.Status.BAD_REQUEST);
         }
         if (msg != null && msg.contains("already been started")) {
-            return new WebApplicationException(msg, Response.Status.CONFLICT);
+            return fail(t, Response.Status.CONFLICT);
         }
         if (msg != null && msg.contains("Game creation failed")) {
-            return new WebApplicationException(msg, Response.Status.INTERNAL_SERVER_ERROR);
+            return fail(t, Response.Status.INTERNAL_SERVER_ERROR);
         }
-        return new WebApplicationException(msg, Response.Status.BAD_REQUEST);
+        return fail(t, Response.Status.BAD_REQUEST);
     }
 }

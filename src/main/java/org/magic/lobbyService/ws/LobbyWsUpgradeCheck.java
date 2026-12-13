@@ -66,17 +66,21 @@ public class LobbyWsUpgradeCheck implements HttpUpgradeCheck {
     public Uni<CheckResult> perform(final HttpUpgradeContext context) {
         String lobbyCode = context.pathParam("lobbyCode");
         if (lobbyCode == null || !LOBBY_CODE.matcher(lobbyCode).matches()) {
+            LOGGER.warn("Rejected lobby WebSocket upgrade: invalid lobby code {}", lobbyCode);
             return CheckResult.rejectUpgrade(400);
         }
 
         HttpServerRequest request = context.httpRequest();
-        if (!originPolicy.isAllowed(request)) {
+        String originRejection = originPolicy.rejectionReason(request);
+        if (originRejection != null) {
+            LOGGER.warn("Rejected lobby WebSocket upgrade for {}: {}", lobbyCode, originRejection);
             return CheckResult.rejectUpgrade(403);
         }
 
         if (rateLimitEnabled) {
             String clientIp = clientIpResolver.fromHttpServerRequest(request);
             if (!rateLimiter.isAllowed("ws-lobby:" + clientIp, handshakeMax, handshakeWindow)) {
+                LOGGER.warn("Rate-limited lobby WebSocket handshake from {}", clientIp);
                 return CheckResult.rejectUpgrade(429);
             }
         }

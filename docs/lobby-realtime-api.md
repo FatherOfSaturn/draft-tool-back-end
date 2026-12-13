@@ -569,7 +569,7 @@ routing.
 | `lobby.cleanup.host-alone-timeout` | `PT5M` | Delete a lobby that has only its host for this long |
 | `lobby.cleanup.max-lobby-age` | `PT1H` | Hard delete any lobby older than this, checked hourly |
 | `lobby.ws.ticket-ttl` | `PT30S` | Ticket lifetime |
-| `lobby.ws.allowed-origins` | empty | Extra browser origins; empty means same-origin only |
+| `lobby.ws.allowed-origins` | prod domain list | Exact browser origins allowed to open each lobby WebSocket; there is no same-origin inference behind a proxy |
 | `LOBBY_WS_ALLOWED_ORIGINS` | — | Environment override for the origin allowlist |
 | `rate-limit.lobby-ws.max` | `60` | Per-lobby handshakes per client IP per window |
 | `rate-limit.lobby-ws.window` | `PT60S` | Per-lobby handshake rate-limit window |

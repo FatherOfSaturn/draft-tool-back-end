@@ -10,6 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.magic.common.api.ErrorMessage;
 import org.magic.lobbyService.api.CreateLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyRequest;
 import org.magic.lobbyService.api.JoinLobbyResponse;
@@ -88,6 +89,7 @@ class LobbyResourceTest {
                         .await().indefinitely());
 
         assertEquals(403, ex.getResponse().getStatus());
+        assertEquals(new ErrorMessage("Invalid passkey for private lobby"), ex.getResponse().getEntity());
     }
 
     @Test

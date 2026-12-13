@@ -229,12 +229,14 @@ class LobbyApiIT {
         assertEquals(1, summary.get("currentPlayers").asInt());
         assertEquals(1, summary.get("vacantSlots").asInt());
 
-        given()
+        JsonNode wrongPasskey = It.tree(given()
                 .contentType("application/json")
                 .body("{\"displayName\": \"Guest\", \"passkey\": \"wrong\"}")
                 .when().post("/lobby/{lobbyCode}/join", code)
                 .then()
-                .statusCode(403);
+                .statusCode(403)
+                .extract().asString());
+        assertEquals("Invalid passkey for private lobby", wrongPasskey.get("message").asText());
 
         JsonNode joined = join(code, "{\"displayName\": \"Guest\", \"passkey\": \"sesame\"}");
         assertEquals(2, joined.get("lobby").get("players").size());

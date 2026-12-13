@@ -1,6 +1,5 @@
 package org.magic.lobbyService.ws;
 
-import java.net.URI;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -11,8 +10,14 @@ import io.vertx.core.http.HttpServerRequest;
  * Shared browser-origin policy for lobby WebSocket upgrades.
  *
  * <p>Requests without an {@code Origin} header (non-browser clients and tests)
- * are allowed. When an allowlist is configured, an origin must match it or the
- * request's own host.</p>
+ * are allowed. Otherwise the origin must appear verbatim in the configured
+ * allowlist.</p>
+ *
+ * <p>Deliberately does <em>not</em> reconstruct a same-origin URL from
+ * {@code request.scheme()} and the {@code Host} header: behind a TLS-
+ * terminating proxy such as nginx the backend sees plain {@code http} while the
+ * browser sends an {@code https} origin, which made every proxied handshake
+ * fail. Configure the public origins explicitly instead.</p>
  */
 final class WsOriginPolicy {
 
@@ -22,38 +27,25 @@ final class WsOriginPolicy {
         this.allowedOrigins = parseOrigins(configured);
     }
 
-    boolean isAllowed(final HttpServerRequest request) {
+    /** @return {@code null} when allowed, otherwise a human-readable reason */
+    String rejectionReason(final HttpServerRequest request) {
         String origin = request.getHeader("Origin");
         if (origin == null || origin.isBlank()) {
-            return true;
+            return null;
         }
         String normalized = stripTrailingSlash(origin.trim());
         if (allowedOrigins.contains(normalized)) {
-            return true;
+            return null;
         }
-        String host = request.getHeader("Host");
-        if (host == null || host.isBlank()) {
-            return false;
+        if (allowedOrigins.isEmpty()) {
+            return "origin " + normalized + " rejected: no allowed origins are configured"
+                    + " (set LOBBY_WS_ALLOWED_ORIGINS to a comma-separated list)";
         }
-        try {
-            URI originUri = URI.create(normalized);
-            URI hostUri = URI.create(request.scheme() + "://" + host);
-            return equalsIgnoreCase(originUri.getHost(), hostUri.getHost())
-                    && effectivePort(originUri) == effectivePort(hostUri);
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
+        return "origin " + normalized + " rejected: not in allowed origins " + allowedOrigins;
     }
 
-    private static int effectivePort(final URI uri) {
-        if (uri.getPort() != -1) {
-            return uri.getPort();
-        }
-        return "https".equalsIgnoreCase(uri.getScheme()) || "wss".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
-    }
-
-    private static boolean equalsIgnoreCase(final String left, final String right) {
-        return left != null && left.equalsIgnoreCase(right);
+    boolean isAllowed(final HttpServerRequest request) {
+        return rejectionReason(request) == null;
     }
 
     private static String stripTrailingSlash(final String value) {
