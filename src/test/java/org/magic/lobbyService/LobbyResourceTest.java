@@ -47,8 +47,7 @@ class LobbyResourceTest {
     }
 
     @Test
-    void shouldMapJoinConflictTo409() {
-        when(lobbyService.joinLobby(eq("ABC12"), any()))
+    void shouldMapJoinConflictTo409() {        when(lobbyService.joinLobby(eq("ABC12"), any()))
                 .thenReturn(Uni.createFrom().failure(new IllegalStateException("Already in lobby")));
 
         WebApplicationException ex = assertThrows(WebApplicationException.class,
@@ -299,5 +298,28 @@ class LobbyResourceTest {
 
         assertNotNull(result);
         assertEquals("game-123", result.getGameID());
+    }
+
+    @Test
+    void shouldSerializePrivateLobbyFlagWithoutPasskeyMaterial() throws Exception {
+        Lobby lobby = new Lobby("ABC12", "pyramid", Map.of("cubeID", "cube-1"), "host-1",
+                List.of(new LobbyPlayer("host-1", "Host", 0, "tok-host", Instant.now())),
+                2, 2, null, LobbyStatus.WAITING, Instant.now(), null, "Host", true,
+                "hash-should-not-serialize", "salt-should-not-serialize");
+
+        when(lobbyService.getLobby(eq("ABC12"), isNull())).thenReturn(Uni.createFrom().item(lobby));
+
+        Lobby result = resource.getLobby("ABC12", null).await().indefinitely();
+        String json = new com.fasterxml.jackson.databind.ObjectMapper()
+                .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule())
+                .writeValueAsString(result);
+
+        assertTrue(result.isPrivateLobby());
+        assertTrue(json.contains("\"privateLobby\":true"), json);
+        assertFalse(json.contains("hash-should-not-serialize"), json);
+        assertFalse(json.contains("salt-should-not-serialize"), json);
+        assertFalse(json.contains("passkeyHash"), json);
+        assertFalse(json.contains("passkeySalt"), json);
+        assertFalse(json.contains("tok-host"), "player token must not serialize");
     }
 }

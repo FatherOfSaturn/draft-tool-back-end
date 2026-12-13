@@ -472,6 +472,20 @@ This returns the same `Lobby` shape and now persists the heartbeat. It does not
 provide `hostSlotIndex` or `onlineSlots`; presence indicators should be hidden or
 treated as unknown in fallback mode.
 
+The response includes `"privateLobby": true|false`, readable **without** any
+`X-Player-Token`, so a setup page reached via `?lobby=CODE` can prompt for name
+and passkey in a single step instead of learning the lobby is private from a
+failed join. The same field is present in `lobby.snapshot`, since both serialize
+the same `Lobby` object. The remaining fields are: `lobbyCode`, `draftType`,
+`config` (including `cubeID`/`cubeName`), `hostAccountID`, `creatorDisplayName`,
+`players`, `minPlayers`, `maxPlayers`, `gameID`, `status`, `createdAt`,
+`hostAloneSince`.
+
+The response never contains passkey material (`passkey`, `passkeyHash`,
+`passkeySalt`) or player tokens; those fields are `@JsonIgnore`d. Knowing that a
+lobby is private does not grant access — joining still requires the passkey and
+returns `403` when it is missing or wrong.
+
 Polling is a fallback only. Prefer the socket whenever it is available.
 
 ---
@@ -565,8 +579,8 @@ routing.
 
 | Property | Default | Purpose |
 |---|---|---|
-| `lobby.cleanup.stale-player-timeout` | `PT60S` | Remove players without a heartbeat for this long |
-| `lobby.cleanup.host-alone-timeout` | `PT5M` | Delete a lobby that has only its host for this long |
+| `lobby.cleanup.stale-player-timeout` | `PT15M` | Remove players without a heartbeat for this long |
+| `lobby.cleanup.host-alone-timeout` | `PT30M` | Delete a lobby that has only its host for this long |
 | `lobby.cleanup.max-lobby-age` | `PT1H` | Hard delete any lobby older than this, checked hourly |
 | `lobby.ws.ticket-ttl` | `PT30S` | Ticket lifetime |
 | `lobby.ws.allowed-origins` | prod domain list | Exact browser origins allowed to open each lobby WebSocket; there is no same-origin inference behind a proxy |

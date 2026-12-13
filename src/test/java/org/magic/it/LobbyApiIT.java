@@ -116,6 +116,17 @@ class LobbyApiIT {
                 "hostAloneSince"));
         assertEquals("WAITING", polled.get("status").asText());
 
+        // A header-less read (how the setup page looks up a lobby) must report
+        // privateLobby=false for a public lobby and leak no secrets.
+        JsonNode anonymousPolled = It.tree(given()
+                .when().get("/lobby/{lobbyCode}", ctx.lobbyCode())
+                .then()
+                .statusCode(200)
+                .extract().asString());
+        assertFalse(anonymousPolled.get("privateLobby").asBoolean(),
+                "GET /lobby/{code} must report privateLobby=false for a public lobby");
+        assertFalse(anonymousPolled.toString().contains("playerToken"), "player token leaked via GET");
+
         // --- Kick: host kicks slot 2, non-host gets 403 ----------------------
         JsonNode kicked = It.tree(given()
                 .contentType("application/json")
@@ -205,6 +216,22 @@ class LobbyApiIT {
         assertEquals("Private Host", created.get("lobby").get("creatorDisplayName").asText());
         assertFalse(createdBody.contains("sesame"), "raw passkey leaked");
         assertFalse(createdBody.contains("passkeyHash"), "passkey hash leaked");
+
+        // Anonymous readers must be able to tell a lobby is private, so the
+        // setup page can prompt for name + passkey in one step instead of
+        // discovering it from a failed join.
+        JsonNode publicPrivate = It.tree(given()
+                .when().get("/lobby/{lobbyCode}", code)
+                .then()
+                .statusCode(200)
+                .extract().asString());
+        assertTrue(publicPrivate.get("privateLobby").asBoolean(),
+                "GET /lobby/{code} must report privateLobby=true");
+        String publicPrivateBody = publicPrivate.toString();
+        assertFalse(publicPrivateBody.contains("sesame"), "raw passkey leaked via GET");
+        assertFalse(publicPrivateBody.contains("passkeyHash"), "passkey hash leaked via GET");
+        assertFalse(publicPrivateBody.contains("passkeySalt"), "passkey salt leaked via GET");
+        assertFalse(publicPrivateBody.contains("playerToken"), "player token leaked via GET");
 
         JsonNode list = It.tree(given()
                 .when().get("/lobby?draftType=pyramid&limit=100")
