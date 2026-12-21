@@ -38,7 +38,7 @@ class AccountApiIT {
 
         It.assertFieldOrder(response, List.of("account", "jwt", "expiresIn"));
         It.assertFieldOrder(response.get("account"), List.of(
-                "accountID", "displayName", "deckIDs", "createdAt"));
+                "accountID", "displayName", "deckIDs", "donor", "createdAt"));
         String body = response.toString();
         assertFalse(body.contains("\"email\""), "email leaked from account");
         assertFalse(body.contains("\"googleSub\""), "googleSub leaked from account");
@@ -58,7 +58,7 @@ class AccountApiIT {
                 .then()
                 .statusCode(200)
                 .extract().asString());
-        It.assertFieldOrder(account, List.of("accountID", "displayName", "deckIDs", "createdAt"));
+        It.assertFieldOrder(account, List.of("accountID", "displayName", "deckIDs", "donor", "createdAt"));
         assertEquals(login.account().get("accountID").asText(), account.get("accountID").asText());
 
         // --- Unauthenticated access is rejected --------------------------------

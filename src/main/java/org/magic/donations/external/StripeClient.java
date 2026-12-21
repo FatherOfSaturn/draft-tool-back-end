@@ -1,5 +1,6 @@
 package org.magic.donations.external;
 
+import java.util.Optional;
 import java.util.Set;
 
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -46,16 +47,16 @@ public class StripeClient implements StripeGateway {
 
     @Inject
     public StripeClient(
-            @ConfigProperty(name = "stripe.secret-key", defaultValue = "") final String secretKey,
-            @ConfigProperty(name = "stripe.webhook-secret", defaultValue = "") final String webhookSecret,
+            @ConfigProperty(name = "stripe.secret-key") final Optional<String> secretKey,
+            @ConfigProperty(name = "stripe.webhook-secret") final Optional<String> webhookSecret,
             @ConfigProperty(name = "donation.success-url",
                     defaultValue = "http://localhost:5173/donate/thanks?session_id={CHECKOUT_SESSION_ID}")
             final String successUrl,
             @ConfigProperty(name = "donation.cancel-url",
                     defaultValue = "http://localhost:5173/donate") final String cancelUrl,
             final ManagedExecutor blockingExecutor) {
-        this.secretKey = secretKey;
-        this.webhookSecret = webhookSecret;
+        this.secretKey = secretKey.orElse("");
+        this.webhookSecret = webhookSecret.orElse("");
         this.successUrl = successUrl;
         this.cancelUrl = cancelUrl;
         this.blockingExecutor = blockingExecutor;

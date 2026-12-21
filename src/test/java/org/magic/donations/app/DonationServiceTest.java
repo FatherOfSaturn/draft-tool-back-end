@@ -179,7 +179,7 @@ class DonationServiceTest {
                 null, "pi_123", null, null, 5000L, "usd", null);
         service.applyRefund(refund).await().indefinitely();
 
-        verify(dbHandler).applyRefund("d1", 5000L, "refunded");
+        verify(dbHandler).applyRefund("pi_123", 5000L, "refunded");
     }
 
     @Test
@@ -194,7 +194,7 @@ class DonationServiceTest {
                 null, "pi_123", null, null, 2000L, "usd", null);
         service.applyRefund(refund).await().indefinitely();
 
-        verify(dbHandler).applyRefund("d1", 2000L, "partially_refunded");
+        verify(dbHandler).applyRefund("pi_123", 2000L, "partially_refunded");
     }
 
     @Test
@@ -229,7 +229,7 @@ class DonationServiceTest {
                 null, "pi_123", null, 5000L, null, "usd", null);
         service.flagDispute(dispute).await().indefinitely();
 
-        verify(dbHandler).markDisputed("d1");
+        verify(dbHandler).markDisputed("pi_123");
     }
 
     // ---- summaries ----

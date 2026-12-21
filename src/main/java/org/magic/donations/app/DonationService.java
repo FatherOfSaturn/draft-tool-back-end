@@ -137,7 +137,7 @@ public class DonationService {
                             ? data.refundedCents() : donation.getAmountCents();
                     String status = refunded >= donation.getAmountCents()
                             ? STATUS_REFUNDED : STATUS_PARTIALLY_REFUNDED;
-                    return dbHandler.applyRefund(donation.getId(), refunded, status)
+                    return dbHandler.applyRefund(paymentIntentId, refunded, status)
                             .invoke(ignored -> LOGGER.info("Refund applied to donation {}: {} cents ({})",
                                     donation.getId(), refunded, status));
                 })
@@ -145,8 +145,7 @@ public class DonationService {
                 // failure) must not fail the webhook: Stripe would retry a 500
                 // forever and the outcome would never change.
                 .onFailure().invoke(failure -> LOGGER.warn(
-                        "Refund for payment intent {} not applied: {}", paymentIntentId,
-                        failure.getMessage()))
+                        "Refund for payment intent {} not applied", paymentIntentId, failure))
                 .onFailure().recoverWithUni(Uni.createFrom().voidItem());
     }
 
@@ -158,11 +157,10 @@ public class DonationService {
             return Uni.createFrom().voidItem();
         }
         return dbHandler.findByPaymentIntentId(paymentIntentId)
-                .chain(donation -> dbHandler.markDisputed(donation.getId())
+                .chain(donation -> dbHandler.markDisputed(paymentIntentId)
                         .invoke(ignored -> LOGGER.info("Donation {} marked disputed", donation.getId())))
                 .onFailure().invoke(failure -> LOGGER.warn(
-                        "Dispute for payment intent {} not applied: {}", paymentIntentId,
-                        failure.getMessage()))
+                        "Dispute for payment intent {} not applied", paymentIntentId, failure))
                 .onFailure().recoverWithUni(Uni.createFrom().voidItem());
     }
 

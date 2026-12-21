@@ -38,6 +38,12 @@ public class DonationDbHandler implements ReactivePanacheMongoRepository<Donatio
      *         the session was already recorded
      */
     public Uni<Boolean> insertIfAbsent(final Donation donation) {
+        // Panache assigns a server-side ObjectId when id is null, which cannot
+        // be decoded back into the String id field; assign a string hex id so
+        // later reads (refund/dispute lookups) decode cleanly.
+        if (donation.getId() == null) {
+            donation.setId(new org.bson.types.ObjectId().toHexString());
+        }
         return persist(donation)
                 .replaceWith(true)
                 .onFailure(MongoWriteException.class).recoverWithUni(throwable -> {
@@ -66,17 +72,19 @@ public class DonationDbHandler implements ReactivePanacheMongoRepository<Donatio
                 .collect().asList();
     }
 
-    /** Applies a refund amount to a donation document. */
-    public Uni<Void> applyRefund(final String id, final long refundedCents, final String status) {
+    /** Applies a refund amount to the donation matching a PaymentIntent. */
+    public Uni<Void> applyRefund(final String paymentIntentId, final long refundedCents,
+                                 final String status) {
         Bson update = Updates.combine(
                 Updates.set("refundedCents", refundedCents),
                 Updates.set("status", status));
-        return mongoCollection().updateOne(Filters.eq("_id", id), update).replaceWithVoid();
+        return mongoCollection().updateOne(Filters.eq("paymentIntentId", paymentIntentId), update)
+                .replaceWithVoid();
     }
 
-    /** Marks a donation as disputed. */
-    public Uni<Void> markDisputed(final String id) {
-        return mongoCollection().updateOne(Filters.eq("_id", id),
+    /** Marks the donation matching a PaymentIntent as disputed. */
+    public Uni<Void> markDisputed(final String paymentIntentId) {
+        return mongoCollection().updateOne(Filters.eq("paymentIntentId", paymentIntentId),
                 Updates.set("status", "disputed")).replaceWithVoid();
     }
 
