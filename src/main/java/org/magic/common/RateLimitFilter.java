@@ -25,6 +25,9 @@ import jakarta.ws.rs.core.Response;
  *   <li>{@code GET /support/...} — guards the anonymous, collection-scanning
  *       public reads</li>
  *   <li>{@code /game}, {@code /classic-game}, {@code /burn-game} — guards draft actions and checks</li>
+ *   <li>{@code /donations} — guards anonymous checkout-session creation against spam</li>
+ *   <li>{@code /stripe/webhook} — generous CPU guard on signature verification; legitimate
+ *       traffic comes from Stripe's shared egress IPs</li>
  *   <li>{@code /account/...} and {@code /admin/...} — authenticated endpoints,
  *       limited per JWT subject rather than per IP so one user cannot consume
  *       another's budget (e.g. behind a shared NAT)</li>
@@ -74,6 +77,10 @@ public class RateLimitFilter {
     private final Duration accountWindow;
     private final int gameMax;
     private final Duration gameWindow;
+    private final int donationsMax;
+    private final Duration donationsWindow;
+    private final int stripeWebhookMax;
+    private final Duration stripeWebhookWindow;
 
     /**
      * Creates the filter.
@@ -100,7 +107,11 @@ public class RateLimitFilter {
             @ConfigProperty(name = "rate-limit.account.max", defaultValue = "300") final int accountMax,
             @ConfigProperty(name = "rate-limit.account.window", defaultValue = "PT60S") final Duration accountWindow,
             @ConfigProperty(name = "rate-limit.game.max", defaultValue = "120") final int gameMax,
-            @ConfigProperty(name = "rate-limit.game.window", defaultValue = "PT60S") final Duration gameWindow) {
+            @ConfigProperty(name = "rate-limit.game.window", defaultValue = "PT60S") final Duration gameWindow,
+            @ConfigProperty(name = "rate-limit.donations.max", defaultValue = "5") final int donationsMax,
+            @ConfigProperty(name = "rate-limit.donations.window", defaultValue = "PT60S") final Duration donationsWindow,
+            @ConfigProperty(name = "rate-limit.stripe-webhook.max", defaultValue = "300") final int stripeWebhookMax,
+            @ConfigProperty(name = "rate-limit.stripe-webhook.window", defaultValue = "PT60S") final Duration stripeWebhookWindow) {
         this.rateLimiter = rateLimiter;
         this.clientIpResolver = clientIpResolver;
         this.enabled = enabled;
@@ -122,6 +133,10 @@ public class RateLimitFilter {
         this.accountWindow = accountWindow;
         this.gameMax = gameMax;
         this.gameWindow = gameWindow;
+        this.donationsMax = donationsMax;
+        this.donationsWindow = donationsWindow;
+        this.stripeWebhookMax = stripeWebhookMax;
+        this.stripeWebhookWindow = stripeWebhookWindow;
     }
 
     /**
@@ -189,6 +204,12 @@ public class RateLimitFilter {
         }
         if (path.startsWith("game") || path.startsWith("classic-game") || path.startsWith("burn-game")) {
             return List.of(new Limit(gameMax, gameWindow));
+        }
+        if (path.startsWith("donations")) {
+            return List.of(new Limit(donationsMax, donationsWindow));
+        }
+        if (path.startsWith("stripe/webhook")) {
+            return List.of(new Limit(stripeWebhookMax, stripeWebhookWindow));
         }
         return null;
     }

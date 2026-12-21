@@ -14,6 +14,7 @@ import org.magic.common.api.DraftGameStats;
 import org.magic.common.api.admin.AdminCheckResponse;
 import org.magic.common.api.admin.DonationStatsResponse;
 import org.magic.common.api.admin.ScryfallCacheStatusResponse;
+import org.magic.donations.app.DonationService;
 import org.magic.common.external.ScryfallBulkDataService;
 import org.magic.common.game.GameState;
 import org.magic.pyramidDraft.app.GameCoordination.GameCoordinationWorker;
@@ -56,6 +57,7 @@ public class AdminResource {
     private final DeckDbHandler deckDbHandler;
     private final GameHistoryService gameHistoryService;
     private final DraftStatsService draftStatsService;
+    private final DonationService donationService;
 
     @Inject
     public AdminResource(final GameCoordinationWorker gameWorker,
@@ -63,13 +65,15 @@ public class AdminResource {
                          final AccountDbHandler accountDbHandler,
                          final DeckDbHandler deckDbHandler,
                          final GameHistoryService gameHistoryService,
-                         final DraftStatsService draftStatsService) {
+                         final DraftStatsService draftStatsService,
+                         final DonationService donationService) {
         this.gameWorker = gameWorker;
         this.bulkDataService = bulkDataService;
         this.accountDbHandler = accountDbHandler;
         this.deckDbHandler = deckDbHandler;
         this.gameHistoryService = gameHistoryService;
         this.draftStatsService = draftStatsService;
+        this.donationService = donationService;
     }
 
     /**
@@ -112,10 +116,10 @@ public class AdminResource {
     @GET
     @Path("/stats/donations")
     @Operation(summary = "Get donation stats",
-            description = "Returns donation summary statistics including total donated and current monthly donations.")
-    public Response getDonationSummary() {
-        // TODO: Query database for donation stats
-        return Response.ok(new DonationStatsResponse(50, 40)).build();
+            description = "Returns donation summary statistics: lifetime net donations (amount minus " +
+                    "refunds, disputed excluded) and the current calendar month net, in cents.")
+    public Uni<DonationStatsResponse> getDonationSummary() {
+        return donationService.adminStats();
     }
 
     /**

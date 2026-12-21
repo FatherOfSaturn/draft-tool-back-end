@@ -23,7 +23,7 @@ import lombok.NoArgsConstructor;
 @Data
 @AllArgsConstructor
 @NoArgsConstructor
-@JsonPropertyOrder({ "accountID", "email", "displayName", "googleSub", "deckIDs", "createdAt" })
+@JsonPropertyOrder({ "accountID", "email", "displayName", "googleSub", "deckIDs", "donor", "createdAt" })
 @MongoEntity(collection = "Accounts")
 public class Account {
 
@@ -49,4 +49,9 @@ public class Account {
     @BsonProperty("createdAt")
     @JsonProperty("createdAt")
     private LocalDateTime createdAt;
+
+    /** True once the account has at least one recorded donation. */
+    @BsonProperty("donor")
+    @JsonProperty("donor")
+    private Boolean donor;
 }

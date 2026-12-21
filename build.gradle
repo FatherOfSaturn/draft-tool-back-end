@@ -62,6 +62,9 @@ dependencies {
 
     implementation 'io.quarkus:quarkus-mongodb-client'
     implementation 'io.quarkus:quarkus-mongodb-panache'
+
+    // Stripe donations (Checkout Sessions + webhook signature verification).
+    implementation 'com.stripe:stripe-java:29.2.0'
     implementation 'org.mongodb:mongodb-driver-sync:5.14.0'
     implementation 'org.mongodb:mongodb-driver-core:5.14.0'
     implementation 'org.mongodb:bson:5.14.0'

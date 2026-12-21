@@ -20,6 +20,7 @@ import org.magic.common.api.admin.DonationStatsResponse;
 import org.magic.common.api.admin.ScryfallCacheStatusResponse;
 import org.magic.common.external.ScryfallBulkDataService;
 import org.magic.common.game.GameState;
+import org.magic.donations.app.DonationService;
 import org.magic.pyramidDraft.app.GameCoordination.GameCoordinationWorker;
 import org.magic.statsService.app.DraftStatsService;
 import org.mockito.Mock;
@@ -44,13 +45,15 @@ class AdminResourceTest {
     GameHistoryService gameHistoryService;
     @Mock
     DraftStatsService draftStatsService;
+    @Mock
+    DonationService donationService;
 
     AdminResource resource;
 
     @BeforeEach
     void setup() {
         resource = new AdminResource(gameWorker, bulkDataService, accountDbHandler, deckDbHandler,
-                gameHistoryService, draftStatsService);
+                gameHistoryService, draftStatsService, donationService);
     }
 
     @Test
@@ -83,12 +86,13 @@ class AdminResourceTest {
 
     @Test
     void shouldGetDonationSummary() {
-        Response response = resource.getDonationSummary();
+        when(donationService.adminStats()).thenReturn(Uni.createFrom().item(
+                new DonationStatsResponse(5000, 4000)));
 
-        assertEquals(200, response.getStatus());
-        var stats = (DonationStatsResponse) response.getEntity();
-        assertEquals(50, stats.totalDonated());
-        assertEquals(40, stats.currentMonthly());
+        DonationStatsResponse stats = resource.getDonationSummary().await().indefinitely();
+
+        assertEquals(5000, stats.totalDonatedCents());
+        assertEquals(4000, stats.currentMonthlyCents());
     }
 
     @Test

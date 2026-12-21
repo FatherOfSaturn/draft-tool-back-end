@@ -170,6 +170,19 @@ class AccountApiIT {
         return response.get("jwt").asText();
     }
 
+    /** Logs in a regular (non-admin) test user with a fixed sub/email and returns its JWT. */
+    static String login(final String email) {
+        JsonNode response = It.tree(given()
+                .contentType("application/json")
+                .body("{\"idToken\": \"%s\"}".formatted(
+                        It.devIdToken("it-sub-" + email, email, "IT User")))
+                .when().post("/account/login")
+                .then()
+                .statusCode(200)
+                .extract().asString());
+        return response.get("jwt").asText();
+    }
+
     /** Logs in a regular (non-admin) test user and returns its JWT. */
     static String loginUser() {
         long suffix = System.nanoTime();

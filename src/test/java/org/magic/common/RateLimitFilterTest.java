@@ -328,7 +328,9 @@ class RateLimitFilterTest {
                 5, Duration.ofHours(1),
                 60, Duration.ofSeconds(60),
                 300, Duration.ofSeconds(60),
-                120, Duration.ofSeconds(60));
+                120, Duration.ofSeconds(60),
+                5, Duration.ofSeconds(60),
+                300, Duration.ofSeconds(60));
     }
 
     private void remote(final String address) {

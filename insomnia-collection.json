@@ -685,6 +685,106 @@
       "settingRebuildPath": true,
       "settingFollowRedirects": "global",
       "_type": "request"
+    },
+    {
+      "_id": "__FOLDER_donations",
+      "type": "request_group",
+      "name": "Donations",
+      "parentId": "__WORKSPACE_1",
+      "environment": {},
+      "environmentPropertyOrder": null,
+      "metaSortKey": 4000,
+      "_type": "request_group"
+    },
+    {
+      "_id": "__REQ_donation_checkout",
+      "type": "request",
+      "name": "Checkout (create session)",
+      "parentId": "__FOLDER_donations",
+      "method": "POST",
+      "url": "{{ base_url }}/donations/checkout",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"amountCents\": 2500\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Authorization",
+          "value": "Bearer {{ bearer_token }}",
+          "disabled": true,
+          "id": "__PH_donation_auth"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 4100,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "__REQ_donation_me",
+      "type": "request",
+      "name": "My donation summary",
+      "parentId": "__FOLDER_donations",
+      "method": "GET",
+      "url": "{{ base_url }}/donations/me",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Authorization",
+          "value": "Bearer {{ bearer_token }}",
+          "disabled": false,
+          "id": "__PH_donation_me_auth"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 4200,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "__REQ_stripe_webhook",
+      "type": "request",
+      "name": "Stripe webhook (needs valid signature)",
+      "parentId": "__FOLDER_donations",
+      "method": "POST",
+      "url": "{{ base_url }}/stripe/webhook",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"type\": \"checkout.session.completed\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Stripe-Signature",
+          "value": "t=0,v1=invalid",
+          "disabled": false,
+          "id": "__PH_webhook_sig"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 4300,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
     }
   ]
 }

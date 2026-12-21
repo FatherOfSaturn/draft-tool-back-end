@@ -328,6 +328,10 @@ docker run -d -p 8080:8080 \
   -e APP_JWT_SECRET="$APP_JWT_SECRET" \
   -e CORS_ORIGINS="https://app.example.com,https://staging.example.com" \
   -e LOBBY_WS_ALLOWED_ORIGINS="https://app.example.com,https://staging.example.com" \
+  -e STRIPE_SECRET_KEY="$STRIPE_SECRET_KEY" \
+  -e STRIPE_WEBHOOK_SECRET="$STRIPE_WEBHOOK_SECRET" \
+  -e DONATION_SUCCESS_URL="https://app.example.com/donate/thanks?session_id={CHECKOUT_SESSION_ID}" \
+  -e DONATION_CANCEL_URL="https://app.example.com/donate" \
   pyramid-draft-backend
 ```
 
@@ -335,6 +339,10 @@ docker run -d -p 8080:8080 \
 |----------|---------|--------------------|
 | `CORS_ORIGINS` | Comma-separated origins for REST CORS | `prod`: `https://pyramiddraft.xyz,https://dev.pyramiddraft.xyz`; `dev`: none |
 | `LOBBY_WS_ALLOWED_ORIGINS` | Comma-separated origins for lobby `/ws/lobby/{code}` and `/ws/lobbies` | `prod`: none (same-origin only); `dev`: localhost ports 3000/5173/5180 |
+| `STRIPE_SECRET_KEY` | Restricted Stripe API key (Checkout Sessions write). Blank = donations fail closed (503) | none |
+| `STRIPE_WEBHOOK_SECRET` | Webhook signing secret (`whsec_...`). Blank = every webhook fails verification (400) | none |
+| `DONATION_SUCCESS_URL` | Frontend page Stripe returns the donor to; `{CHECKOUT_SESSION_ID}` is a literal Stripe placeholder | `https://pyramiddraft.xyz/donate/thanks?session_id={CHECKOUT_SESSION_ID}` |
+| `DONATION_CANCEL_URL` | Frontend page for cancelled checkouts | `https://pyramiddraft.xyz/donate` |
 
 Quarkus' own `QUARKUS_HTTP_CORS_ORIGINS` also works and takes precedence over
 `CORS_ORIGINS`. Origins must include the scheme and port, and must match what the

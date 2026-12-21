@@ -50,6 +50,10 @@ class EndpointProtectionIT {
                     Map.entry("rate-limit.account.window", "PT60S"),
                     Map.entry("rate-limit.game.max", "1"),
                     Map.entry("rate-limit.game.window", "PT60S"),
+                    Map.entry("rate-limit.donations.max", "1"),
+                    Map.entry("rate-limit.donations.window", "PT60S"),
+                    Map.entry("rate-limit.stripe-webhook.max", "1"),
+                    Map.entry("rate-limit.stripe-webhook.window", "PT60S"),
                     Map.entry("rate-limit.support-email.enabled", "false"),
                     Map.entry("support.anti-spam.mode", "off"),
                     Map.entry("turnstile.enabled", "false"),
@@ -72,7 +76,10 @@ class EndpointProtectionIT {
             () -> assertSecondAttemptLimited("GET", "/game/does-not-exist/draftCheck", ""),
             () -> assertSecondAttemptLimited("GET", "/classic-game/does-not-exist/draftCheck", ""),
             () -> assertSecondAttemptLimited("GET", "/burn-game/does-not-exist/draftCheck", ""),
-            () -> assertSecondAttemptLimited("GET", "/admin/check", ""));
+            () -> assertSecondAttemptLimited("GET", "/admin/check", ""),
+            () -> assertSecondAttemptLimited("POST", "/donations/checkout",
+                    "{\"amountCents\":500}"),
+            () -> assertSecondAttemptLimited("POST", "/stripe/webhook", "{}"));
 
     @Inject
     RateLimiter rateLimiter;

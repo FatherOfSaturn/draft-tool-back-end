@@ -55,4 +55,19 @@ public class AccountDbHandler implements ReactivePanacheMongoRepositoryBase<Acco
                         new Document("$pull", new Document("deckIDs", deckID)))
                 .replaceWithVoid();
     }
+
+    /**
+     * Marks the account as a donor. Called from the donation webhook, so the
+     * return value reports whether the account actually exists — an unknown
+     * accountID means the donation needs manual review.
+     *
+     * @param accountID the account to flag
+     * @return {@code true} when the account exists and was flagged
+     */
+    public Uni<Boolean> markDonor(final String accountID) {
+        return mongoCollection()
+                .updateOne(new Document("_id", accountID),
+                        new Document("$set", new Document("donor", true)))
+                .map(result -> result.getMatchedCount() > 0);
+    }
 }
