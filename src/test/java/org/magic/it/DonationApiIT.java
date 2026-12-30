@@ -6,10 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -125,6 +129,7 @@ class DonationApiIT {
                 .extract().asString();
 
         assertTrue(body.contains("checkout.stripe.com"), body);
+        verify(stripe).createCheckoutSession(2500L, null, null);
     }
 
     @Test
@@ -139,6 +144,76 @@ class DonationApiIT {
                     .then()
                     .statusCode(400);
         }
+    }
+
+    @Test
+    @Order(4)
+    void loggedInCheckoutShouldPassAccountIdAndEmailToStripe() {
+        long suffix = System.nanoTime();
+        String email = "checkout-donor-" + suffix + "@example.com";
+        String jwt = AccountApiIT.login(email);
+        String accountID = It.tree(given()
+                .header("Authorization", "Bearer " + jwt)
+                .when().get("/account")
+                .then().statusCode(200).extract().asString())
+                .get("accountID").asText();
+
+        when(stripe.createCheckoutSession(anyLong(), any(), any()))
+                .thenReturn(Uni.createFrom().item("https://checkout.stripe.com/logged-in"));
+
+        given()
+                .contentType("application/json")
+                .header("Authorization", "Bearer " + jwt)
+                .body("{\"amountCents\":2500}")
+                .when().post("/donations/checkout")
+                .then()
+                .statusCode(200)
+                .extract().asString();
+
+        verify(stripe).createCheckoutSession(2500L, accountID, email);
+
+        // The accountID passed to Stripe is what the signed webhook returns as
+        // client_reference_id; verify that produces the donor badge and total.
+        String sessionId = "cs_logged_checkout_" + suffix;
+        assertEquals(200, deliver(checkoutEvent(sessionId, accountID, 2500)));
+
+        var summary = It.tree(given()
+                .header("Authorization", "Bearer " + jwt)
+                .when().get("/donations/me")
+                .then()
+                .statusCode(200)
+                .extract().asString());
+        assertTrue(summary.get("donor").asBoolean());
+        assertEquals(2500, summary.get("lifetimeCents").asLong());
+    }
+
+    @Test
+    @Order(5)
+    void checkoutShouldRejectInvalidOrExpiredBearerTokens() {
+        // Malformed token.
+        given()
+                .contentType("application/json")
+                .header("Authorization", "Bearer not-a-jwt")
+                .body("{\"amountCents\":2500}")
+                .when().post("/donations/checkout")
+                .then()
+                .statusCode(401);
+
+        // Properly signed but expired token.
+        String expired = io.smallrye.jwt.build.Jwt.issuer("magic-draft")
+                .subject("expired-subject")
+                .claim("groups", Set.of("user"))
+                .expiresAt(Instant.now().minusSeconds(60))
+                .sign();
+        given()
+                .contentType("application/json")
+                .header("Authorization", "Bearer " + expired)
+                .body("{\"amountCents\":2500}")
+                .when().post("/donations/checkout")
+                .then()
+                .statusCode(401);
+
+        verify(stripe, never()).createCheckoutSession(anyLong(), any(), any());
     }
 
     @Test

@@ -25,7 +25,10 @@ import jakarta.ws.rs.core.Response;
  *   <li>{@code GET /support/...} — guards the anonymous, collection-scanning
  *       public reads</li>
  *   <li>{@code /game}, {@code /classic-game}, {@code /burn-game} — guards draft actions and checks</li>
- *   <li>{@code /donations} — guards anonymous checkout-session creation against spam</li>
+ *   <li>{@code POST /donations/checkout} — guards anonymous checkout-session creation
+ *       against spam, bucketed per real client IP</li>
+ *   <li>{@code GET /donations/me} — authenticated donor summary, bucketed per JWT
+ *       subject with a separate budget so reads cannot exhaust checkout's budget</li>
  *   <li>{@code /stripe/webhook} — generous CPU guard on signature verification; legitimate
  *       traffic comes from Stripe's shared egress IPs</li>
  *   <li>{@code /account/...} and {@code /admin/...} — authenticated endpoints,
@@ -79,6 +82,8 @@ public class RateLimitFilter {
     private final Duration gameWindow;
     private final int donationsMax;
     private final Duration donationsWindow;
+    private final int donationsReadMax;
+    private final Duration donationsReadWindow;
     private final int stripeWebhookMax;
     private final Duration stripeWebhookWindow;
 
@@ -110,6 +115,8 @@ public class RateLimitFilter {
             @ConfigProperty(name = "rate-limit.game.window", defaultValue = "PT60S") final Duration gameWindow,
             @ConfigProperty(name = "rate-limit.donations.max", defaultValue = "5") final int donationsMax,
             @ConfigProperty(name = "rate-limit.donations.window", defaultValue = "PT60S") final Duration donationsWindow,
+            @ConfigProperty(name = "rate-limit.donations-read.max", defaultValue = "60") final int donationsReadMax,
+            @ConfigProperty(name = "rate-limit.donations-read.window", defaultValue = "PT60S") final Duration donationsReadWindow,
             @ConfigProperty(name = "rate-limit.stripe-webhook.max", defaultValue = "300") final int stripeWebhookMax,
             @ConfigProperty(name = "rate-limit.stripe-webhook.window", defaultValue = "PT60S") final Duration stripeWebhookWindow) {
         this.rateLimiter = rateLimiter;
@@ -135,6 +142,8 @@ public class RateLimitFilter {
         this.gameWindow = gameWindow;
         this.donationsMax = donationsMax;
         this.donationsWindow = donationsWindow;
+        this.donationsReadMax = donationsReadMax;
+        this.donationsReadWindow = donationsReadWindow;
         this.stripeWebhookMax = stripeWebhookMax;
         this.stripeWebhookWindow = stripeWebhookWindow;
     }
@@ -205,6 +214,9 @@ public class RateLimitFilter {
         if (path.startsWith("game") || path.startsWith("classic-game") || path.startsWith("burn-game")) {
             return List.of(new Limit(gameMax, gameWindow));
         }
+        if (path.startsWith("donations/me")) {
+            return List.of(new Limit(donationsReadMax, donationsReadWindow));
+        }
         if (path.startsWith("donations")) {
             return List.of(new Limit(donationsMax, donationsWindow));
         }
@@ -226,6 +238,17 @@ public class RateLimitFilter {
      */
     private String bucketKey(final String path, final String clientKey,
                              final ContainerRequestContext requestContext) {
+        if (path.startsWith("donations/me")) {
+            String subject = tokenSubject(requestContext.getHeaderString("Authorization"));
+            return subject != null
+                    ? "donations-read:user:" + subject
+                    : "donations-read:anon:" + clientKey;
+        }
+        if (path.startsWith("donations")) {
+            // Checkout keeps its own per-IP bucket (separate from reads and
+            // other endpoint families) and is created before authentication.
+            return "donations:" + clientKey;
+        }
         if (!path.startsWith("account") && !path.startsWith("admin")) {
             return clientKey;
         }

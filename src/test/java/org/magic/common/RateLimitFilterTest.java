@@ -316,6 +316,81 @@ class RateLimitFilterTest {
         verify(requestContext, never()).getHeaders();
     }
 
+    @Test
+    void shouldUseRightmostNonProxyForwardedAddressToPreventSpoofing() throws Exception {
+        filter = newFilter(true, true, "10.0.0.1");
+        remote("10.0.0.1");
+        when(uriInfo.getPath()).thenReturn("account/login");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        // Client prepended a fake IP; nginx appended the real peer on the right.
+        when(requestContext.getHeaders())
+                .thenReturn(forwardedHeaders("198.51.100.7, 203.0.113.9"));
+        when(rateLimiter.isAllowed(eq("203.0.113.9"), eq(20), any())).thenReturn(false);
+
+        Response response = filter.filter(requestContext);
+
+        assertEquals(429, response.getStatus());
+        verify(rateLimiter).isAllowed(eq("203.0.113.9"), eq(20), any());
+        verify(rateLimiter, never()).isAllowed(eq("198.51.100.7"), anyInt(), any());
+    }
+
+    @Test
+    void shouldSkipTrustedProxyHopsWhenResolvingForwardedAddress() throws Exception {
+        filter = newFilter(true, true, "10.0.0.1, 10.0.0.2");
+        remote("10.0.0.1");
+        when(uriInfo.getPath()).thenReturn("account/login");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getHeaders())
+                .thenReturn(forwardedHeaders("198.51.100.7, 203.0.113.9, 10.0.0.2"));
+        when(rateLimiter.isAllowed(anyString(), anyInt(), any())).thenReturn(true);
+
+        assertNull(filter.filter(requestContext));
+
+        verify(rateLimiter).isAllowed(eq("203.0.113.9"), eq(20), any());
+    }
+
+    @Test
+    void shouldBucketDonationsCheckoutByClientIp() throws Exception {
+        remote("203.0.113.9");
+        when(uriInfo.getPath()).thenReturn("donations/checkout");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(rateLimiter.isAllowed(anyString(), anyInt(), any())).thenReturn(true);
+
+        assertNull(filter.filter(requestContext));
+
+        verify(rateLimiter).isAllowed(eq("donations:203.0.113.9"), eq(5),
+                eq(Duration.ofSeconds(60)));
+    }
+
+    @Test
+    void shouldBucketDonationsMePerSubjectWithOwnBudget() throws Exception {
+        remote("203.0.113.9");
+        when(uriInfo.getPath()).thenReturn("donations/me");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(requestContext.getHeaderString("Authorization"))
+                .thenReturn("Bearer " + token("google-sub-123"));
+        when(rateLimiter.isAllowed(anyString(), anyInt(), any())).thenReturn(true);
+
+        assertNull(filter.filter(requestContext));
+
+        verify(rateLimiter).isAllowed(eq("donations-read:user:google-sub-123"), eq(60),
+                eq(Duration.ofSeconds(60)));
+    }
+
+    @Test
+    void shouldNeverShareBucketBetweenDonationsReadAndCheckout() throws Exception {
+        remote("203.0.113.9");
+        when(uriInfo.getPath()).thenReturn("donations/me");
+        when(requestContext.getUriInfo()).thenReturn(uriInfo);
+        when(rateLimiter.isAllowed(anyString(), anyInt(), any())).thenReturn(true);
+
+        assertNull(filter.filter(requestContext));
+
+        verify(rateLimiter).isAllowed(eq("donations-read:anon:203.0.113.9"), eq(60),
+                eq(Duration.ofSeconds(60)));
+        verify(rateLimiter, never()).isAllowed(eq("donations:203.0.113.9"), anyInt(), any());
+    }
+
     private RateLimitFilter newFilter(final boolean enabled, final boolean trustForwarded,
                                       final String trustedProxies) {
         return new RateLimitFilter(rateLimiter, new ClientIpResolver(trustForwarded, Optional.ofNullable(trustedProxies)),
@@ -330,6 +405,7 @@ class RateLimitFilterTest {
                 300, Duration.ofSeconds(60),
                 120, Duration.ofSeconds(60),
                 5, Duration.ofSeconds(60),
+                60, Duration.ofSeconds(60),
                 300, Duration.ofSeconds(60));
     }
 

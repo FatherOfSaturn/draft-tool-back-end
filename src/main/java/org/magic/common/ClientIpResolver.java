@@ -1,9 +1,11 @@
 package org.magic.common;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
@@ -39,7 +41,10 @@ public class ClientIpResolver {
         this.trustForwardedHeader = trustForwardedHeader;
         this.trustedProxies = trustedProxies
                 .filter(value -> !value.isBlank())
-                .map(value -> (Set<String>) Set.copyOf(Arrays.asList(value.split(","))))
+                .map(value -> Arrays.stream(value.split(","))
+                        .map(String::trim)
+                        .filter(entry -> !entry.isEmpty())
+                        .collect(Collectors.toUnmodifiableSet()))
                 .orElseGet(Set::of);
     }
 
@@ -99,16 +104,47 @@ public class ClientIpResolver {
     private String resolve(final String remote, final java.util.function.Supplier<List<String>> forwardedSupplier,
                            final java.util.function.Supplier<String> fallback) {
         if (trustForwardedHeader && remote != null && isTrustedProxy(remote)) {
-            List<String> forwarded = forwardedSupplier.get();
-            if (forwarded != null && !forwarded.isEmpty() && forwarded.get(0) != null
-                    && !forwarded.get(0).isBlank()) {
-                return forwarded.get(0).trim();
+            String forwardedClient = forwardedClientIp(forwardedSupplier.get());
+            if (forwardedClient != null) {
+                return forwardedClient;
             }
         }
         if (remote != null) {
             return remote;
         }
         return fallback.get();
+    }
+
+    /**
+     * Picks the real client address from the forwarded chain by walking from
+     * the right (entry appended by the trusted proxy closest to us) and
+     * skipping trusted proxy hops. Client-supplied prefixes in
+     * {@code X-Forwarded-For} are ignored, so a caller cannot spoof its
+     * rate-limit bucket by prepending addresses.
+     */
+    private String forwardedClientIp(final List<String> forwardedValues) {
+        if (forwardedValues == null || forwardedValues.isEmpty()) {
+            return null;
+        }
+        List<String> hops = new ArrayList<>();
+        for (String headerValue : forwardedValues) {
+            if (headerValue == null) {
+                continue;
+            }
+            for (String hop : headerValue.split(",")) {
+                String trimmed = hop.trim();
+                if (!trimmed.isEmpty()) {
+                    hops.add(trimmed);
+                }
+            }
+        }
+        for (int i = hops.size() - 1; i >= 0; i--) {
+            String hop = hops.get(i);
+            if (!isTrustedProxy(hop)) {
+                return hop;
+            }
+        }
+        return hops.isEmpty() ? null : hops.get(0);
     }
 
     private boolean isTrustedProxy(final String remote) {

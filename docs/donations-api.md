@@ -22,7 +22,7 @@ redirect to success_url ◄────  (Stripe bounces the browser back)
 | Method | Path (backend) | Public URL | Auth | Purpose |
 |---|---|---|---|---|
 | POST | `/donations/checkout` | `/api/donations/checkout` | anonymous or JWT | Validate amount, create Checkout Session, return `{url}` |
-| GET | `/donations/me` | `/api/donations/me` | JWT (`user`) | `{donor, lifetimeCents, currency}` — net of refunds, disputes excluded |
+| GET | `/donations/me` | `/api/donations/me` | JWT (`user`) | `{donor, lifetimeCents, currency}` — net of refunds, disputes excluded; separate per-subject rate limit |
 | POST | `/stripe/webhook` | `/api/stripe/webhook` | Stripe signature | Record refunds/disputes; never called by browsers |
 
 Note: nginx strips the `/api/` prefix when proxying to the backend
@@ -41,9 +41,16 @@ Note: nginx strips the `/api/` prefix when proxying to the backend
 - Identity comes only from the verified JWT (Google sub → account), never from
   the body. Logged-in donors get their `accountID` attached to the Checkout
   Session as `client_reference_id` and their email attached for the receipt.
-- `502` when Stripe rejects session creation; `503` fail-closed when
-  `STRIPE_SECRET_KEY` is not configured.
-- Rate-limited per IP (`rate-limit.donations.*`).
+  A valid `Authorization: Bearer <jwt>` is verified even though checkout is
+  open to anonymous callers (the endpoint resolves the deferred security
+  identity; proactive auth is disabled). Invalid, expired, or revoked tokens
+  return `401` rather than silently falling back to anonymous.
+- `502` when Stripe rejects session creation or `STRIPE_SECRET_KEY` is not
+  configured (fail closed).
+- Rate-limited per real client IP (`rate-limit.donations.*`, 5/min by
+  default). Authenticated reads (`GET /donations/me`) use a separate
+  per-JWT-subject bucket (`rate-limit.donations-read.*`, 60/min) so checkout
+  attempts cannot exhaust the donor summary budget.
 
 ### POST /api/stripe/webhook
 
@@ -95,7 +102,16 @@ donation.max-cents=100000
 ```
 
 Both Stripe values must only ever live in environment variables. Blank values
-fail closed (checkout 503, webhook 400).
+fail closed (checkout 502, webhook 400).
+
+Behind nginx, set `RATE_LIMIT_TRUST_FORWARDED_HEADER=true` and
+`RATE_LIMIT_TRUSTED_PROXIES` to the nginx/frontend container's IP (the direct
+peer address the backend sees) so rate limits use the real client IP. The
+resolver only trusts `X-Forwarded-For` from those peers and walks the header
+from the right, skipping trusted hops, so a client-supplied spoofed prefix is
+ignored. Do not expose the backend port directly to untrusted networks while
+forwarded-header trust is enabled unless you also restrict the trusted proxy
+list to the actual proxy addresses.
 
 Stripe dashboard setup, local testing with the Stripe CLI (`stripe listen
 --forward-to localhost:8080/api/stripe/webhook`), test cards, and the go-live

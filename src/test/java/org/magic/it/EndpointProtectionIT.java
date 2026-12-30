@@ -9,6 +9,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.magic.accountService.app.JwtService;
 import org.magic.common.RateLimiter;
 
 import io.quarkus.test.junit.QuarkusTest;
@@ -52,6 +53,8 @@ class EndpointProtectionIT {
                     Map.entry("rate-limit.game.window", "PT60S"),
                     Map.entry("rate-limit.donations.max", "1"),
                     Map.entry("rate-limit.donations.window", "PT60S"),
+                    Map.entry("rate-limit.donations-read.max", "1"),
+                    Map.entry("rate-limit.donations-read.window", "PT60S"),
                     Map.entry("rate-limit.stripe-webhook.max", "1"),
                     Map.entry("rate-limit.stripe-webhook.window", "PT60S"),
                     Map.entry("rate-limit.support-email.enabled", "false"),
@@ -79,10 +82,14 @@ class EndpointProtectionIT {
             () -> assertSecondAttemptLimited("GET", "/admin/check", ""),
             () -> assertSecondAttemptLimited("POST", "/donations/checkout",
                     "{\"amountCents\":500}"),
+            () -> assertSecondAttemptLimited("GET", "/donations/me", ""),
             () -> assertSecondAttemptLimited("POST", "/stripe/webhook", "{}"));
 
     @Inject
     RateLimiter rateLimiter;
+
+    @Inject
+    JwtService jwtService;
 
     /** Each scenario needs a clean budget; buckets are process-wide. */
     @BeforeEach
@@ -100,6 +107,46 @@ class EndpointProtectionIT {
     @Test
     void anonymousSupportReadsAreRateLimited() {
         assertSecondAttemptLimited("GET", "/support/public", "");
+    }
+
+    @Test
+    void donationsCheckoutDoesNotConsumeDonationsReadBudget() {
+        rateLimiter.reset();
+        // Exhaust the checkout bucket (limit 1) from this test IP.
+        for (int i = 0; i < 2; i++) {
+            given().contentType("application/json").body("{\"amountCents\":500}")
+                    .when().post("/donations/checkout").then().extract().statusCode();
+        }
+        given().contentType("application/json")
+                .when().post("/donations/checkout")
+                .then().statusCode(429);
+
+        // The read endpoint has an independent bucket, so it must not be
+        // throttled by the exhausted checkout budget (it may still be 401
+        // because no token was supplied).
+        int readStatus = given().when().get("/donations/me").then().extract().statusCode();
+        assertTrue(readStatus != 429,
+                "GET /donations/me was throttled by checkout attempts (status " + readStatus + ")");
+    }
+
+    @Test
+    void donationsMeIsBucketedPerAccount() {
+        long suffix = System.nanoTime();
+        // Signed tokens with distinct subjects; an unknown subject still gets
+        // the donor summary (donor=false), which is enough to test bucketing.
+        String jwtA = jwtService.issueToken("drl-sub-a-" + suffix,
+                "drl-a-" + suffix + "@example.com", java.util.Set.of("user"));
+        String jwtB = jwtService.issueToken("drl-sub-b-" + suffix,
+                "drl-b-" + suffix + "@example.com", java.util.Set.of("user"));
+        rateLimiter.reset();
+
+        given().header("Authorization", "Bearer " + jwtA)
+                .when().get("/donations/me").then().statusCode(200);
+        given().header("Authorization", "Bearer " + jwtA)
+                .when().get("/donations/me").then().statusCode(429);
+        // A different account has its own budget.
+        given().header("Authorization", "Bearer " + jwtB)
+                .when().get("/donations/me").then().statusCode(200);
     }
 
     @Test
